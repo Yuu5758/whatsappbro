@@ -8303,7 +8303,7 @@ dependencies = [
 
 [[package]]
 name = "whatsappbro"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aes 0.9.3",
  "anyhow",

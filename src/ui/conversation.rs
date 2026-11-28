@@ -2550,11 +2550,7 @@ fn uploading_bubbles(
             egui::Id::new(("upload-bubble-pop", upload.id)),
             true,
         );
-        let alpha = 0.25 + 0.75 * fade;
-        let dy = (1.0 - pop) * 12.0;
-        if dy > 0.1 {
-            ui.add_space(dy);
-        }
+        let alpha = fade;
         ui.horizontal_top(|ui| {
             if gutter > 0.0 {
                 ui.add_space(gutter);
@@ -6239,6 +6235,53 @@ fn bubble_margin(
 }
 
 #[derive(Clone, Copy)]
+struct ChatAnimBaseline {
+    primed_pass: u64,
+    last_drawn_pass: u64,
+    newest_seen_ts: i64,
+}
+
+fn chat_message_is_fresh(
+    ctx: &egui::Context,
+    chat: &str,
+    timestamp: i64,
+    own: bool,
+    status: crate::model::Delivery,
+) -> bool {
+    if own && status == crate::model::Delivery::Pending {
+        return true;
+    }
+    if crate::motion::screen_reader_attached(ctx) {
+        return false;
+    }
+    let now = ctx.input(|input| input.time);
+    let pass = ctx.cumulative_pass_nr();
+    let key = egui::Id::new(("chat-bubble-baseline", chat));
+    ctx.data_mut(|data| {
+        let mut baseline = data
+            .get_temp::<ChatAnimBaseline>(key)
+            .unwrap_or(ChatAnimBaseline {
+                primed_pass: pass,
+                last_drawn_pass: pass,
+                newest_seen_ts: timestamp,
+            });
+        if baseline.last_drawn_pass + 4 < pass {
+            baseline = ChatAnimBaseline {
+                primed_pass: pass,
+                last_drawn_pass: pass,
+                newest_seen_ts: timestamp,
+            };
+        }
+        let fresh =
+            now > 0.0 && pass > baseline.primed_pass && timestamp >= baseline.newest_seen_ts;
+        baseline.last_drawn_pass = pass;
+        baseline.newest_seen_ts = baseline.newest_seen_ts.max(timestamp);
+        data.insert_temp(key, baseline);
+        fresh
+    })
+}
+
+#[derive(Clone, Copy)]
 struct BubblePopState {
     start: Option<f64>,
     settled: bool,
@@ -6267,7 +6310,7 @@ fn bubble_send_pop(ctx: &egui::Context, id: egui::Id, fresh: bool) -> (f32, f32)
     let Some(start) = state.start else {
         return (1.0, 1.0);
     };
-    let raw = ((now - start) / 0.24).clamp(0.0, 1.0) as f32;
+    let raw = ((now - start) / 0.26).clamp(0.0, 1.0) as f32;
     if raw >= 1.0 {
         ctx.data_mut(|data| {
             data.insert_temp(
@@ -6292,7 +6335,7 @@ fn pop_bubble_rect(rect: Rect, own: bool, pop: f32) -> Rect {
     if pop >= 0.999 {
         return rect;
     }
-    let scale = 0.92 + 0.08 * pop;
+    let scale = 0.82 + 0.18 * pop;
     let anchor_x = if own { rect.right() } else { rect.left() };
     let anchor_y = rect.bottom();
     Rect::from_min_max(
@@ -6375,13 +6418,15 @@ fn bubble_frame(
     } else {
         CornerRadius::same(picture_radius(&palette, message).round() as u8)
     };
-    let is_fresh_send = own && message.status == crate::model::Delivery::Pending;
-    let (fade, pop) = bubble_send_pop(ui.ctx(), bubble_id.with("send-pop"), is_fresh_send);
-    let alpha = 0.25 + 0.75 * fade;
-    let dy = (1.0 - pop) * 12.0;
-    if dy > 0.1 {
-        ui.add_space(dy);
-    }
+    let is_fresh_bubble = chat_message_is_fresh(
+        ui.ctx(),
+        &view.chat.id,
+        message.timestamp,
+        own,
+        message.status,
+    );
+    let (fade, pop) = bubble_send_pop(ui.ctx(), bubble_id.with("send-pop"), is_fresh_bubble);
+    let alpha = fade;
     let mut tiles: Vec<(Rect, String)> = Vec::new();
     let inner = ui
         .scope(|ui| {
@@ -14798,7 +14843,8 @@ fn view_once_button(app: &App, ui: &mut egui::Ui) -> egui::Response {
 
 #[cfg(test)]
 mod send_pop_tests {
-    use super::{bubble_send_pop, pop_bubble_rect};
+    use super::{bubble_send_pop, chat_message_is_fresh, pop_bubble_rect};
+    use crate::model::Delivery;
     use egui::{Rect, pos2};
 
     #[test]
@@ -14813,7 +14859,7 @@ mod send_pop_tests {
         let (fade0, pop0) = bubble_send_pop(&ctx, fresh_id, true);
         assert_eq!((fade0, pop0), (0.0, 0.0));
 
-        ctx.input_mut(|i| i.time = 10.12);
+        ctx.input_mut(|i| i.time = 10.13);
         let (fade_mid, pop_mid) = bubble_send_pop(&ctx, fresh_id, true);
         assert!(fade_mid > 0.0 && fade_mid < 1.0);
         assert!(pop_mid > 0.0);
@@ -14824,7 +14870,59 @@ mod send_pop_tests {
         assert!((popped.bottom() - rect.bottom()).abs() < 0.01);
         assert!(popped.width() < rect.width());
 
+        let incoming_popped = pop_bubble_rect(rect, false, 0.5);
+        assert!((incoming_popped.left() - rect.left()).abs() < 0.01);
+        assert!((incoming_popped.bottom() - rect.bottom()).abs() < 0.01);
+        assert!(incoming_popped.width() < rect.width());
+
         ctx.input_mut(|i| i.time = 10.30);
         assert_eq!(bubble_send_pop(&ctx, fresh_id, true), (1.0, 1.0));
+
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                time: Some(1.0),
+                ..Default::default()
+            },
+            |ui| {
+                assert!(!chat_message_is_fresh(
+                    ui.ctx(),
+                    "c1",
+                    100,
+                    false,
+                    Delivery::Read
+                ));
+                assert!(chat_message_is_fresh(
+                    ui.ctx(),
+                    "c1",
+                    100,
+                    true,
+                    Delivery::Pending
+                ));
+            },
+        );
+        output.textures_delta.clear();
+        let mut output2 = ctx.run_ui(
+            egui::RawInput {
+                time: Some(2.0),
+                ..Default::default()
+            },
+            |ui| {
+                assert!(!chat_message_is_fresh(
+                    ui.ctx(),
+                    "c1",
+                    50,
+                    false,
+                    Delivery::Read
+                ));
+                assert!(chat_message_is_fresh(
+                    ui.ctx(),
+                    "c1",
+                    105,
+                    false,
+                    Delivery::None
+                ));
+            },
+        );
+        output2.textures_delta.clear();
     }
 }

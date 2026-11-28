@@ -1,6 +1,6 @@
 ; Windows installer built with Inno Setup 6.3 or newer:
 ;
-;   iscc /DVersion=1.0.0 /DArch=x86_64 /DBinary=...\whatsappbro.exe ^
+;   iscc /DVersion=1.0.1 /DArch=x86_64 /DBinary=...\whatsappbro.exe ^
 ;        /DOutputDir=dist packaging\windows\whatsappbro.iss
 ;
 ; Arch matches the Rust target: x86_64 or aarch64. Installation uses the

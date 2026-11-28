@@ -1194,7 +1194,7 @@ impl Pending {
 
     /// Whether the composer can preview the file as a video.
     pub fn is_video_file(path: &std::path::Path) -> bool {
-        crate::model::gallery_kind(path) == Some(crate::model::GalleryKind::Video)
+        crate::model::gallery_kind_for_path(path) == Some(crate::model::GalleryKind::Video)
             || mime_guess2::from_path(path)
                 .first()
                 .is_some_and(|mime| mime.type_() == "video")

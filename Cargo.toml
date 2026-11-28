@@ -1,6 +1,6 @@
 [package]
 name = "whatsappbro"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -11,7 +11,7 @@ keywords = ["whatsapp", "chat", "egui", "messaging"]
 categories = ["gui"]
 
 [lib]
-name = "zapfast"
+name = "whatsappbro"
 path = "src/lib.rs"
 
 [[bin]]

@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 /// Runs the built executable with every per-user location inside `home`.
-fn zapfast(home: &Path, arguments: &[&str]) -> Output {
+fn whatsappbro(home: &Path, arguments: &[&str]) -> Output {
     let exe = option_env!("CARGO_BIN_EXE_whatsappbro")
         .or(option_env!("CARGO_BIN_EXE_zapfast"))
         .expect("a built desktop executable");
@@ -29,7 +29,7 @@ fn zapfast(home: &Path, arguments: &[&str]) -> Output {
     ] {
         command.env(variable, home);
     }
-    command.output().expect("the zapfast executable runs")
+    command.output().expect("the whatsappbro executable runs")
 }
 
 fn entries(directory: &Path) -> Vec<String> {
@@ -43,7 +43,7 @@ fn entries(directory: &Path) -> Vec<String> {
 fn apply_update_runs_the_helper_before_anything_else() {
     let home = tempfile::tempdir().unwrap();
     let job = home.path().join("missing").join("handoff.json");
-    let output = zapfast(home.path(), &["--apply-update", job.to_str().unwrap()]);
+    let output = whatsappbro(home.path(), &["--apply-update", job.to_str().unwrap()]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     // The helper reports a job it cannot read and exits with 1; clap would
     // have rejected the unknown flag with 2 and its usage text.
@@ -58,7 +58,7 @@ fn apply_update_runs_the_helper_before_anything_else() {
 fn update_receipt_and_error_are_taken_off_the_command_line() {
     let home = tempfile::tempdir().unwrap();
     let job = home.path().join("handoff.json");
-    let output = zapfast(
+    let output = whatsappbro(
         home.path(),
         &[
             "--update-receipt",
