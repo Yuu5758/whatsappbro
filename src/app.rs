@@ -1192,6 +1192,14 @@ impl Pending {
             .is_some_and(|mime| mime.type_() == "image")
     }
 
+    /// Whether the composer can preview the file as a video.
+    pub fn is_video_file(path: &std::path::Path) -> bool {
+        crate::model::gallery_kind(path) == Some(crate::model::GalleryKind::Video)
+            || mime_guess2::from_path(path)
+                .first()
+                .is_some_and(|mime| mime.type_() == "video")
+    }
+
     /// Whether this file can be decoded and sent as a WhatsApp view-once photo.
     pub fn is_view_once_photo_file(path: &std::path::Path) -> bool {
         mime_guess2::from_path(path)

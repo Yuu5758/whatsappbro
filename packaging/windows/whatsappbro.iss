@@ -1,10 +1,6 @@
-; No longer shipped: releases after 0.20.1 ship only the Windows Installer
-; package (zapfast.wxs), which takes over a copy this script installed.
-; test-installer.ps1 still builds it to make such a copy to take over.
+; Windows installer built with Inno Setup 6.3 or newer:
 ;
-; Windows installer built from a release binary with Inno Setup 6.3 or newer:
-;
-;   iscc /DVersion=0.1.0 /DArch=x86_64 /DBinary=...\whatsappbro.exe ^
+;   iscc /DVersion=1.0.0 /DArch=x86_64 /DBinary=...\whatsappbro.exe ^
 ;        /DOutputDir=dist packaging\windows\whatsappbro.iss
 ;
 ; Arch matches the Rust target: x86_64 or aarch64. Installation uses the
@@ -53,7 +49,6 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed={#InnoArch}
 ArchitecturesInstallIn64BitMode={#InnoArch}
 MinVersion=10.0
-LicenseFile=..\..\LICENSE
 OutputDir={#OutputDir}
 OutputBaseFilename=whatsappbro-v{#Version}-{#Arch}-pc-windows-msvc-setup
 SetupIconFile=whatsappbro.ico
@@ -70,22 +65,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "{#Binary}"; DestDir: "{app}"; Flags: ignoreversion
-; Updaters up to 0.16.5 relaunch the executable they were started from, so an
-; update begun as fastsapp.exe needs that file to come back (as Spotifast's
-; #582). The app deletes the copy once it starts as whatsappbro.exe with no update
-; running, and later updaters relaunch whatsappbro.exe themselves.
-Source: "{#Binary}"; DestDir: "{app}"; DestName: "fastsapp.exe"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
-
-Source: "zapfast-installer.txt"; DestDir: "{app}"; Flags: ignoreversion
-
-[InstallDelete]
-; AppId keeps upgrades in the existing installation directory. Remove the
-; previous shortcuts; fastsapp.exe is kept above for older updaters.
-Type: files; Name: "{autoprograms}\FastsApp.lnk"
-Type: files; Name: "{autodesktop}\FastsApp.lnk"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; AppUserModelID: "me.paolino.zapfast"

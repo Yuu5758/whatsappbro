@@ -249,6 +249,33 @@ fn tile(
             .fit_to_exact_size(rect.size() - Vec2::splat(8.0))
             .corner_radius(4.0)
             .paint_at(ui, rect.shrink(4.0));
+    } else if let Pending::File(path) = &item.item
+        && Pending::is_video_file(path)
+    {
+        let thumb_rect = rect.shrink(4.0);
+        match crate::animation::frame(ui, path, thumb_rect, false) {
+            crate::animation::Frame::Ready(texture) => {
+                paint_video_frame(ui, &texture, thumb_rect, 4.0);
+                let badge = Rect::from_center_size(thumb_rect.center(), Vec2::splat(20.0));
+                ui.painter().circle_filled(
+                    badge.center(),
+                    10.0,
+                    egui::Color32::from_black_alpha(150),
+                );
+                theme::paint_icon(ui, Icon::Play, badge, 11.0, egui::Color32::WHITE);
+            }
+            crate::animation::Frame::Pending => {
+                ui.painter()
+                    .rect_filled(thumb_rect, 4.0, egui::Color32::BLACK);
+                ui.put(
+                    Rect::from_center_size(thumb_rect.center(), Vec2::splat(18.0)),
+                    egui::Spinner::new(),
+                );
+            }
+            crate::animation::Frame::Unavailable => {
+                theme::paint_icon(ui, Icon::Video, rect, 24.0, palette.secondary);
+            }
+        }
     } else {
         theme::paint_icon(ui, Icon::FileText, rect, 24.0, palette.secondary);
     }
@@ -348,6 +375,85 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 Rect::from_center_size(rect.center(), Vec2::splat(24.0)),
                 egui::Spinner::new(),
             );
+        } else if let Pending::File(path) = &item.item
+            && Pending::is_video_file(path)
+        {
+            let play_key = egui::Id::new(("attachment-video-play", target));
+            let playing = ui
+                .ctx()
+                .data(|data| data.get_temp::<bool>(play_key).unwrap_or(false));
+            match crate::animation::frame(ui, path, rect, playing) {
+                crate::animation::Frame::Ready(texture) => {
+                    let tex_size = texture.size_vec2().max(vec2(1.0, 1.0));
+                    let scale = (rect.width() / tex_size.x).min(rect.height() / tex_size.y);
+                    let fit = Rect::from_center_size(rect.center(), tex_size * scale);
+                    paint_video_frame(ui, &texture, fit, 10.0);
+
+                    let button_rect = Rect::from_center_size(fit.center(), Vec2::splat(54.0));
+                    let toggle = ui
+                        .interact(button_rect, play_key.with("btn"), Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let bg_alpha = if toggle.hovered() { 185 } else { 145 };
+                    ui.painter().circle_filled(
+                        button_rect.center(),
+                        27.0,
+                        egui::Color32::from_black_alpha(bg_alpha),
+                    );
+                    theme::paint_icon(
+                        ui,
+                        if playing { Icon::Pause } else { Icon::Play },
+                        button_rect,
+                        24.0,
+                        egui::Color32::WHITE,
+                    );
+                    if toggle.clicked() {
+                        ui.ctx()
+                            .data_mut(|data| data.insert_temp(play_key, !playing));
+                    }
+
+                    let mut meta = name;
+                    if let Some(size) = file_size(ui.ctx(), path) {
+                        meta = format!("{meta} · {}", crate::util::bytes(size));
+                    }
+                    let label = ui.painter().layout_no_wrap(
+                        meta,
+                        theme::regular(11.5),
+                        egui::Color32::WHITE,
+                    );
+                    let pill_size = label.size() + vec2(16.0, 8.0);
+                    let pill = Rect::from_min_size(
+                        fit.left_bottom() + vec2(10.0, -pill_size.y - 10.0),
+                        pill_size,
+                    );
+                    ui.painter()
+                        .rect_filled(pill, 6.0, egui::Color32::from_black_alpha(150));
+                    ui.painter()
+                        .galley(pill.min + vec2(8.0, 4.0), label, egui::Color32::WHITE);
+                }
+                crate::animation::Frame::Pending => {
+                    let mut body = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(rect)
+                            .layout(Layout::top_down(Align::Center)),
+                    );
+                    body.add_space((rect.height() / 2.0 - 52.0).max(0.0));
+                    let (spin_rect, _) =
+                        body.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+                    body.put(spin_rect, egui::Spinner::new());
+                    body.add_space(12.0);
+                    body.add(
+                        egui::Label::new(egui::RichText::new(name).color(palette.text)).wrap(),
+                    );
+                    if let Some(size) = file_size(ui.ctx(), path) {
+                        body.label(
+                            egui::RichText::new(crate::util::bytes(size)).color(palette.secondary),
+                        );
+                    }
+                }
+                crate::animation::Frame::Unavailable => {
+                    paint_video_fallback(ui, palette, rect, name, file_size(ui.ctx(), path));
+                }
+            }
         } else {
             let mut body = ui.new_child(
                 egui::UiBuilder::new()
@@ -407,4 +513,49 @@ fn file_size(ctx: &egui::Context, path: &std::path::Path) -> Option<u64> {
             ctx.request_repaint();
         });
     None
+}
+
+fn paint_video_frame(ui: &egui::Ui, texture: &egui::TextureHandle, rect: Rect, radius: f32) {
+    let tex_size = texture.size_vec2().max(vec2(1.0, 1.0));
+    let scale = (rect.width() / tex_size.x).min(rect.height() / tex_size.y);
+    let fit = Rect::from_center_size(rect.center(), tex_size * scale);
+    egui::Image::from_texture(texture)
+        .fit_to_exact_size(fit.size())
+        .corner_radius(radius)
+        .paint_at(ui, fit);
+}
+
+fn paint_video_fallback(
+    ui: &mut egui::Ui,
+    palette: theme::Palette,
+    rect: Rect,
+    name: String,
+    size: Option<u64>,
+) {
+    let mut body = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::top_down(Align::Center)),
+    );
+    body.add_space((rect.height() / 2.0 - 65.0).max(0.0));
+    let (icon, _) = body.allocate_exact_size(Vec2::splat(64.0), Sense::hover());
+    theme::paint_icon(&body, Icon::Video, icon, 54.0, palette.secondary);
+    body.add(egui::Label::new(egui::RichText::new(name).color(palette.text)).wrap());
+    if let Some(size) = size {
+        body.label(egui::RichText::new(crate::util::bytes(size)).color(palette.secondary));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pending;
+    use std::path::Path;
+
+    #[test]
+    fn video_extensions_are_recognized() {
+        assert!(Pending::is_video_file(Path::new("clip.mp4")));
+        assert!(Pending::is_video_file(Path::new("clip.mov")));
+        assert!(!Pending::is_video_file(Path::new("photo.png")));
+        assert!(!Pending::is_video_file(Path::new("doc.pdf")));
+    }
 }

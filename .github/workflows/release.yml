@@ -72,12 +72,38 @@ jobs:
           else
             tar czf "$name.tar.gz" "$name"
           fi
+      - name: Windows Installer (Inno Setup)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $candidate = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (Test-Path $candidate) { $iscc = $candidate }
+          }
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          $target = "${{ matrix.target }}"
+          $arch = if ($target.StartsWith("aarch64")) { "aarch64" } else { "x86_64" }
+          $version = $env:RELEASE_TAG.TrimStart("v")
+          $numeric = $version.Split("-")[0]
+          & $iscc `
+            "/DVersion=$version" `
+            "/DNumericVersion=$numeric" `
+            "/DArch=$arch" `
+            "/DBinary=target\$target\release\whatsappbro.exe" `
+            "/DOutputDir=dist" `
+            "packaging\windows\whatsappbro.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.exe
           if-no-files-found: error
 
   macos:

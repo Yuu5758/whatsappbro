@@ -2545,6 +2545,16 @@ fn uploading_bubbles(
             upload.kind,
             Some(crate::model::UploadKind::Image { .. } | crate::model::UploadKind::Video { .. })
         );
+        let (fade, pop) = bubble_send_pop(
+            ui.ctx(),
+            egui::Id::new(("upload-bubble-pop", upload.id)),
+            true,
+        );
+        let alpha = 0.25 + 0.75 * fade;
+        let dy = (1.0 - pop) * 12.0;
+        if dy > 0.1 {
+            ui.add_space(dy);
+        }
         ui.horizontal_top(|ui| {
             if gutter > 0.0 {
                 ui.add_space(gutter);
@@ -2557,24 +2567,32 @@ fn uploading_bubbles(
                 } else {
                     MESSAGES_BUBBLE_MARGIN
                 };
-                let inner = Frame::new().inner_margin(margin).show(ui, |ui| {
-                    ui.set_max_width(max_width);
-                    ui.spacing_mut().item_spacing.y = if is_media { 0.0 } else { 4.0 };
-                    let cap = if is_media {
-                        max_width.min(ui.available_width()).max(0.0)
-                    } else {
-                        (max_width - MESSAGES_BUBBLE_MARGIN.sum().x)
-                            .min(ui.available_width())
-                            .max(0.0)
-                    };
-                    draw_upload_bubble_body(ui, view, &palette, upload, cap, actions);
-                });
+                let inner = ui
+                    .scope(|ui| {
+                        if alpha < 0.999 {
+                            ui.multiply_opacity(alpha);
+                        }
+                        Frame::new().inner_margin(margin).show(ui, |ui| {
+                            ui.set_max_width(max_width);
+                            ui.spacing_mut().item_spacing.y = if is_media { 0.0 } else { 4.0 };
+                            let cap = if is_media {
+                                max_width.min(ui.available_width()).max(0.0)
+                            } else {
+                                (max_width - MESSAGES_BUBBLE_MARGIN.sum().x)
+                                    .min(ui.available_width())
+                                    .max(0.0)
+                            };
+                            draw_upload_bubble_body(ui, view, &palette, upload, cap, actions);
+                        })
+                    })
+                    .inner;
                 if ui.is_rect_visible(inner.response.rect) {
+                    let pop_rect = pop_bubble_rect(inner.response.rect, true, pop);
                     ui.painter().set(
                         backdrop,
                         widgets::bubble_shape(
                             &palette,
-                            inner.response.rect,
+                            pop_rect,
                             palette.bubble_out,
                             tail,
                             ui.ctx().pixels_per_point(),
@@ -6220,6 +6238,75 @@ fn bubble_margin(
     }
 }
 
+#[derive(Clone, Copy)]
+struct BubblePopState {
+    start: Option<f64>,
+    settled: bool,
+}
+
+fn bubble_send_pop(ctx: &egui::Context, id: egui::Id, fresh: bool) -> (f32, f32) {
+    if crate::motion::screen_reader_attached(ctx) {
+        return (1.0, 1.0);
+    }
+    let now = ctx.input(|input| input.time);
+    let state = ctx.data_mut(|data| {
+        if let Some(existing) = data.get_temp::<BubblePopState>(id) {
+            existing
+        } else {
+            let initial = BubblePopState {
+                start: fresh.then_some(now),
+                settled: !fresh,
+            };
+            data.insert_temp(id, initial);
+            initial
+        }
+    });
+    if state.settled {
+        return (1.0, 1.0);
+    }
+    let Some(start) = state.start else {
+        return (1.0, 1.0);
+    };
+    let raw = ((now - start) / 0.24).clamp(0.0, 1.0) as f32;
+    if raw >= 1.0 {
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                id,
+                BubblePopState {
+                    start: None,
+                    settled: true,
+                },
+            )
+        });
+        (1.0, 1.0)
+    } else {
+        crate::motion::request_frame(ctx);
+        (
+            crate::motion::ease_out_cubic(raw),
+            crate::motion::ease_spring(raw),
+        )
+    }
+}
+
+fn pop_bubble_rect(rect: Rect, own: bool, pop: f32) -> Rect {
+    if pop >= 0.999 {
+        return rect;
+    }
+    let scale = 0.92 + 0.08 * pop;
+    let anchor_x = if own { rect.right() } else { rect.left() };
+    let anchor_y = rect.bottom();
+    Rect::from_min_max(
+        pos2(
+            anchor_x + (rect.left() - anchor_x) * scale,
+            anchor_y + (rect.top() - anchor_y) * scale,
+        ),
+        pos2(
+            anchor_x + (rect.right() - anchor_x) * scale,
+            anchor_y + (rect.bottom() - anchor_y) * scale,
+        ),
+    )
+}
+
 /// Draws a message bubble and its menu.
 #[allow(clippy::too_many_arguments)]
 fn bubble_frame(
@@ -6288,186 +6375,220 @@ fn bubble_frame(
     } else {
         CornerRadius::same(picture_radius(&palette, message).round() as u8)
     };
+    let is_fresh_send = own && message.status == crate::model::Delivery::Pending;
+    let (fade, pop) = bubble_send_pop(ui.ctx(), bubble_id.with("send-pop"), is_fresh_send);
+    let alpha = 0.25 + 0.75 * fade;
+    let dy = (1.0 - pop) * 12.0;
+    if dy > 0.1 {
+        ui.add_space(dy);
+    }
     let mut tiles: Vec<(Rect, String)> = Vec::new();
-    let inner = Frame::new()
-        .inner_margin(bubble_margin(&palette, message, over_picture, album))
-        .show(ui, |ui| {
-            ui.set_max_width(max_width);
-            ui.spacing_mut().item_spacing.y = if full_bleed { 0.0 } else { 4.0 };
-            let mut forwarded = None;
-            let inset = if full_bleed || bare_picture(&palette, message) {
-                if full_bleed { 0.0 } else { 20.0 }
-            } else {
-                MESSAGES_BUBBLE_MARGIN.sum().x
-            };
-            let cap = ((max_width - inset).min(ui.available_width())).max(0.0);
-            let last = album
-                .and_then(|messages| messages.last())
-                .unwrap_or(message);
-            // An album's footer is its last member's, marks included.
-            let starred = view.starred.is_some_and(|ids| ids.contains(&last.id));
-            let pinned = view.pins.is_some_and(|ids| ids.contains(&last.id));
-            let reserve = footer_width(ui, last, starred, pinned);
-            let settled = album
-                .map(|_| CARD_WIDTH.min(cap))
-                .or_else(|| settled_width(ui, view, message, cap));
-            let draw_top_header =
-                |ui: &mut egui::Ui,
-                 actions: &mut Vec<Action>,
-                 forwarded: &mut Option<(Rect, std::sync::Arc<egui::Galley>)>| {
-                    if show_sender && view.chat.is_group() {
-                        let name = (view.names_or)(&message.sender, message.sender_name.as_deref());
-                        let response = widgets::rich_text(
-                            ui,
-                            &name,
-                            theme::semibold(13.0),
-                            palette.sender(crate::util::hue(&message.sender)),
-                        );
-                        let response = interact_visible(
-                            ui,
-                            response.rect,
-                            ui.id().with(("sender", &message.id)),
-                            Sense::CLICK,
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        ui.ctx().data_mut(|data| {
-                            data.insert_temp(bubble_id.with("sender"), response.rect)
-                        });
-                        if response.clicked() {
-                            actions.push(sender_info_action(message));
-                        }
+    let inner = ui
+        .scope(|ui| {
+            if alpha < 0.999 {
+                ui.multiply_opacity(alpha);
+            }
+            Frame::new()
+                .inner_margin(bubble_margin(&palette, message, over_picture, album))
+                .show(ui, |ui| {
+                    ui.set_max_width(max_width);
+                    ui.spacing_mut().item_spacing.y = if full_bleed { 0.0 } else { 4.0 };
+                    let mut forwarded = None;
+                    let inset = if full_bleed || bare_picture(&palette, message) {
+                        if full_bleed { 0.0 } else { 20.0 }
                     } else {
-                        // A name from an earlier frame must not trim the text's
-                        // click target below.
-                        ui.ctx()
-                            .data_mut(|data| data.remove::<Rect>(bubble_id.with("sender")));
-                    }
-                    // Reserve the label's line now and paint it once the contents
-                    // are measured, at their start: an own bubble lays out from the
-                    // right, and its width is known only then.
-                    *forwarded = message.forwarded.then(|| forwarded_label(ui, &palette));
-                };
-            if full_bleed && has_top_chrome {
-                let top_pad = Margin {
-                    left: MESSAGES_BUBBLE_MARGIN.left,
-                    right: MESSAGES_BUBBLE_MARGIN.right,
-                    top: MESSAGES_BUBBLE_MARGIN.top,
-                    bottom: if message.quoted.is_some() { 4 } else { 0 },
-                };
-                Frame::new().inner_margin(top_pad).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    draw_top_header(ui, actions, &mut forwarded);
-                    if let Some(quoted) = &message.quoted {
-                        let q_width =
-                            (settled.unwrap_or(CARD_WIDTH.min(cap)) - top_pad.sum().x).max(0.0);
-                        quote_block(ui, view, message, quoted, q_width, actions);
-                    }
-                });
-            } else {
-                draw_top_header(ui, actions, &mut forwarded);
-            }
-            let slot = if let Some(messages) = album {
-                let mut quoted_targets = HashMap::new();
-                let mut quotes: Vec<(&Message, &crate::model::Quoted)> = Vec::new();
-                for member in messages {
-                    if let Some(quoted) = &member.quoted {
-                        // WhatsApp can repeat the same reply on every album
-                        // item. Show each target once, keeping distinct replies.
-                        let target = (
-                            quoted.chat.as_deref().unwrap_or(&view.chat.id),
-                            quoted.id.as_str(),
-                            quoted.sender.as_str(),
-                        );
-                        let index = *quoted_targets.entry(target).or_insert_with(|| {
-                            quotes.push((member, quoted));
-                            quotes.len() - 1
-                        });
-                        // Keep targets in their first-seen order, but let a
-                        // later copy supply text missing from the first one.
-                        if quotes[index].1.summary.trim().is_empty()
-                            && !quoted.summary.trim().is_empty()
-                        {
-                            quotes[index] = (member, quoted);
-                        }
-                    }
-                }
-                for (member, quoted) in quotes {
-                    quote_block(ui, view, member, quoted, settled.unwrap_or(cap), actions);
-                }
-                tiles = album_content(ui, view, messages, settled.unwrap_or(cap), actions);
-                None
-            } else {
-                match settled {
-                    Some(width) => {
-                        if !full_bleed && let Some(quoted) = &message.quoted {
-                            quote_block(ui, view, message, quoted, width, actions);
-                        }
-                        content(
-                            ui, view, message, width, reserve, corners, full_bleed, actions,
-                        )
-                    }
-                    None => content(
-                        ui, view, message, cap, reserve, corners, full_bleed, actions,
-                    ),
-                }
-            };
-            if over_picture && let Some(picture) = slot {
-                let footer_rect = if video_controls_visible(ui, view, message, picture) {
-                    picture.with_max_y((picture.bottom() - 32.0).max(picture.top()))
-                } else {
-                    picture
-                };
-                footer_over_picture(ui, view, message, footer_rect, starred, pinned, actions);
-            } else if full_bleed && slot.is_none() {
-                Frame::new()
-                    .inner_margin(Margin {
-                        left: MESSAGES_BUBBLE_MARGIN.left,
-                        right: MESSAGES_BUBBLE_MARGIN.right,
-                        top: 2,
-                        bottom: MESSAGES_BUBBLE_MARGIN.bottom,
-                    })
-                    .show(ui, |ui| {
-                        footer(ui, view, last, None, starred, pinned, actions);
-                    });
-            } else {
-                footer(ui, view, last, slot, starred, pinned, actions);
-            }
-            if matches!(message.content, Content::Poll { .. }) {
-                super::polls::results_button(
-                    ui,
-                    &palette,
-                    view.locale,
-                    message,
-                    settled.unwrap_or(cap),
-                    actions,
-                );
-            }
-            if let Content::Interactive {
-                card: Some(card), ..
-            } = &message.content
-            {
-                interactive_buttons(ui, view, message, card, settled.unwrap_or(cap), actions);
-            }
-            if let Some((reserved, galley)) = forwarded {
-                let left = ui.min_rect().left()
-                    + if full_bleed && has_top_chrome {
-                        f32::from(MESSAGES_BUBBLE_MARGIN.left)
-                    } else {
-                        0.0
+                        MESSAGES_BUBBLE_MARGIN.sum().x
                     };
-                let at = pos2(left, reserved.top());
-                let painted = paint_forwarded_label(ui, &palette, at, galley);
-                ui.ctx().data_mut(|data| {
-                    data.insert_temp(bubble_id.with("forwarded"), painted);
-                });
-            }
-        });
+                    let cap = ((max_width - inset).min(ui.available_width())).max(0.0);
+                    let last = album
+                        .and_then(|messages| messages.last())
+                        .unwrap_or(message);
+                    // An album's footer is its last member's, marks included.
+                    let starred = view.starred.is_some_and(|ids| ids.contains(&last.id));
+                    let pinned = view.pins.is_some_and(|ids| ids.contains(&last.id));
+                    let reserve = footer_width(ui, last, starred, pinned);
+                    let settled = album
+                        .map(|_| CARD_WIDTH.min(cap))
+                        .or_else(|| settled_width(ui, view, message, cap));
+                    let draw_top_header = |ui: &mut egui::Ui,
+                                           actions: &mut Vec<Action>,
+                                           forwarded: &mut Option<(
+                        Rect,
+                        std::sync::Arc<egui::Galley>,
+                    )>| {
+                        if show_sender && view.chat.is_group() {
+                            let name =
+                                (view.names_or)(&message.sender, message.sender_name.as_deref());
+                            let response = widgets::rich_text(
+                                ui,
+                                &name,
+                                theme::semibold(13.0),
+                                palette.sender(crate::util::hue(&message.sender)),
+                            );
+                            let response = interact_visible(
+                                ui,
+                                response.rect,
+                                ui.id().with(("sender", &message.id)),
+                                Sense::CLICK,
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            ui.ctx().data_mut(|data| {
+                                data.insert_temp(bubble_id.with("sender"), response.rect)
+                            });
+                            if response.clicked() {
+                                actions.push(sender_info_action(message));
+                            }
+                        } else {
+                            // A name from an earlier frame must not trim the text's
+                            // click target below.
+                            ui.ctx()
+                                .data_mut(|data| data.remove::<Rect>(bubble_id.with("sender")));
+                        }
+                        // Reserve the label's line now and paint it once the contents
+                        // are measured, at their start: an own bubble lays out from the
+                        // right, and its width is known only then.
+                        *forwarded = message.forwarded.then(|| forwarded_label(ui, &palette));
+                    };
+                    if full_bleed && has_top_chrome {
+                        let top_pad = Margin {
+                            left: MESSAGES_BUBBLE_MARGIN.left,
+                            right: MESSAGES_BUBBLE_MARGIN.right,
+                            top: MESSAGES_BUBBLE_MARGIN.top,
+                            bottom: if message.quoted.is_some() { 4 } else { 0 },
+                        };
+                        Frame::new().inner_margin(top_pad).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            draw_top_header(ui, actions, &mut forwarded);
+                            if let Some(quoted) = &message.quoted {
+                                let q_width = (settled.unwrap_or(CARD_WIDTH.min(cap))
+                                    - top_pad.sum().x)
+                                    .max(0.0);
+                                quote_block(ui, view, message, quoted, q_width, actions);
+                            }
+                        });
+                    } else {
+                        draw_top_header(ui, actions, &mut forwarded);
+                    }
+                    let slot = if let Some(messages) = album {
+                        let mut quoted_targets = HashMap::new();
+                        let mut quotes: Vec<(&Message, &crate::model::Quoted)> = Vec::new();
+                        for member in messages {
+                            if let Some(quoted) = &member.quoted {
+                                // WhatsApp can repeat the same reply on every album
+                                // item. Show each target once, keeping distinct replies.
+                                let target = (
+                                    quoted.chat.as_deref().unwrap_or(&view.chat.id),
+                                    quoted.id.as_str(),
+                                    quoted.sender.as_str(),
+                                );
+                                let index = *quoted_targets.entry(target).or_insert_with(|| {
+                                    quotes.push((member, quoted));
+                                    quotes.len() - 1
+                                });
+                                // Keep targets in their first-seen order, but let a
+                                // later copy supply text missing from the first one.
+                                if quotes[index].1.summary.trim().is_empty()
+                                    && !quoted.summary.trim().is_empty()
+                                {
+                                    quotes[index] = (member, quoted);
+                                }
+                            }
+                        }
+                        for (member, quoted) in quotes {
+                            quote_block(ui, view, member, quoted, settled.unwrap_or(cap), actions);
+                        }
+                        tiles = album_content(ui, view, messages, settled.unwrap_or(cap), actions);
+                        None
+                    } else {
+                        match settled {
+                            Some(width) => {
+                                if !full_bleed && let Some(quoted) = &message.quoted {
+                                    quote_block(ui, view, message, quoted, width, actions);
+                                }
+                                content(
+                                    ui, view, message, width, reserve, corners, full_bleed, actions,
+                                )
+                            }
+                            None => content(
+                                ui, view, message, cap, reserve, corners, full_bleed, actions,
+                            ),
+                        }
+                    };
+                    if over_picture && let Some(picture) = slot {
+                        let footer_rect = if video_controls_visible(ui, view, message, picture) {
+                            picture.with_max_y((picture.bottom() - 32.0).max(picture.top()))
+                        } else {
+                            picture
+                        };
+                        footer_over_picture(
+                            ui,
+                            view,
+                            message,
+                            footer_rect,
+                            starred,
+                            pinned,
+                            actions,
+                        );
+                    } else if full_bleed && slot.is_none() {
+                        Frame::new()
+                            .inner_margin(Margin {
+                                left: MESSAGES_BUBBLE_MARGIN.left,
+                                right: MESSAGES_BUBBLE_MARGIN.right,
+                                top: 2,
+                                bottom: MESSAGES_BUBBLE_MARGIN.bottom,
+                            })
+                            .show(ui, |ui| {
+                                footer(ui, view, last, None, starred, pinned, actions);
+                            });
+                    } else {
+                        footer(ui, view, last, slot, starred, pinned, actions);
+                    }
+                    if matches!(message.content, Content::Poll { .. }) {
+                        super::polls::results_button(
+                            ui,
+                            &palette,
+                            view.locale,
+                            message,
+                            settled.unwrap_or(cap),
+                            actions,
+                        );
+                    }
+                    if let Content::Interactive {
+                        card: Some(card), ..
+                    } = &message.content
+                    {
+                        interactive_buttons(
+                            ui,
+                            view,
+                            message,
+                            card,
+                            settled.unwrap_or(cap),
+                            actions,
+                        );
+                    }
+                    if let Some((reserved, galley)) = forwarded {
+                        let left = ui.min_rect().left()
+                            + if full_bleed && has_top_chrome {
+                                f32::from(MESSAGES_BUBBLE_MARGIN.left)
+                            } else {
+                                0.0
+                            };
+                        let at = pos2(left, reserved.top());
+                        let painted = paint_forwarded_label(ui, &palette, at, galley);
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(bubble_id.with("forwarded"), painted);
+                        });
+                    }
+                })
+        })
+        .inner;
     if fill != Color32::TRANSPARENT && ui.is_rect_visible(inner.response.rect) {
+        let pop_rect = pop_bubble_rect(inner.response.rect, own, pop);
         ui.painter().set(
             backdrop,
             widgets::bubble_shape(
                 &palette,
-                inner.response.rect,
+                pop_rect,
                 fill,
                 tail,
                 ui.ctx().pixels_per_point(),
@@ -14673,4 +14794,37 @@ fn view_once_button(app: &App, ui: &mut egui::Ui) -> egui::Response {
             app.locale,
             "The recipient can open this photo only once, on their phone.",
         ))
+}
+
+#[cfg(test)]
+mod send_pop_tests {
+    use super::{bubble_send_pop, pop_bubble_rect};
+    use egui::{Rect, pos2};
+
+    #[test]
+    fn non_fresh_bubbles_settle_immediately_and_fresh_sends_pop() {
+        let ctx = egui::Context::default();
+        ctx.input_mut(|i| i.time = 10.0);
+        assert_eq!(
+            bubble_send_pop(&ctx, egui::Id::new("old-msg"), false),
+            (1.0, 1.0)
+        );
+        let fresh_id = egui::Id::new("new-msg");
+        let (fade0, pop0) = bubble_send_pop(&ctx, fresh_id, true);
+        assert_eq!((fade0, pop0), (0.0, 0.0));
+
+        ctx.input_mut(|i| i.time = 10.12);
+        let (fade_mid, pop_mid) = bubble_send_pop(&ctx, fresh_id, true);
+        assert!(fade_mid > 0.0 && fade_mid < 1.0);
+        assert!(pop_mid > 0.0);
+
+        let rect = Rect::from_min_max(pos2(100.0, 200.0), pos2(300.0, 260.0));
+        let popped = pop_bubble_rect(rect, true, 0.5);
+        assert!((popped.right() - rect.right()).abs() < 0.01);
+        assert!((popped.bottom() - rect.bottom()).abs() < 0.01);
+        assert!(popped.width() < rect.width());
+
+        ctx.input_mut(|i| i.time = 10.30);
+        assert_eq!(bubble_send_pop(&ctx, fresh_id, true), (1.0, 1.0));
+    }
 }

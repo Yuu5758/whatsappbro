@@ -1610,6 +1610,41 @@ fn person_row(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+fn preview_label_icon(summary: &str) -> Option<(Icon, bool)> {
+    const LABELS: &[(&str, Icon, bool)] = &[
+        ("View once voice message", Icon::ViewOnce, false),
+        ("View once video", Icon::ViewOnce, false),
+        ("View once photo", Icon::ViewOnce, false),
+        ("View once audio", Icon::ViewOnce, false),
+        ("View once message", Icon::ViewOnce, false),
+        ("Live location ended", Icon::MapPin, false),
+        ("Live location", Icon::MapPin, false),
+        ("Missed voice call", Icon::PhoneMissed, true),
+        ("Missed video call", Icon::VideoOff, true),
+        ("Voice message", Icon::Mic, false),
+        ("Video message", Icon::Video, false),
+        ("Sticker pack", Icon::Sticker, false),
+        ("Voice call", Icon::Phone, false),
+        ("Video call", Icon::Video, false),
+        ("This message was deleted", Icon::Ban, false),
+        ("Photo", Icon::Image, false),
+        ("Video", Icon::Video, false),
+        ("GIF", Icon::Gif, false),
+        ("Audio", Icon::Music, false),
+        ("Document", Icon::FileText, false),
+        ("Sticker", Icon::Sticker, false),
+        ("Location", Icon::MapPin, false),
+        ("Contact", Icon::Contact, false),
+        ("Poll", Icon::ListChecks, false),
+    ];
+    LABELS.iter().find_map(|&(label, icon, missed)| {
+        summary
+            .strip_prefix(label)
+            .filter(|rest| rest.is_empty() || rest.starts_with(": ") || rest.starts_with(" ("))
+            .map(|_| (icon, missed))
+    })
+}
+
 fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
     let palette = app.palette;
     let title = app.chat_title(chat);
@@ -1805,6 +1840,19 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
                 let width = sender.size().x;
                 sender.paint(ui, pos2(x, line_y), preview_color);
                 x += width;
+            }
+            if last.labelled
+                && let Some((icon, missed)) = preview_label_icon(&last.summary)
+            {
+                let icon_color = if missed {
+                    palette.danger
+                } else {
+                    preview_color
+                };
+                let icon_rect =
+                    Rect::from_center_size(pos2(x + 7.0, line_y + 8.0), Vec2::splat(13.5));
+                icon.image(icon_color, 13.5).paint_at(ui, icon_rect);
+                x += 18.0;
             }
             let words = widgets::line(
                 ui,
@@ -3349,5 +3397,36 @@ mod tests {
         let center = compact_badge_center(avatar);
         assert!(center.x + width / 2.0 <= rail.right(), "{width} too wide");
         assert!(center.y - 10.0 >= rail.top(), "the badge fits its cell");
+    }
+
+    #[test]
+    fn preview_label_icon_matches_media_and_calls() {
+        assert_eq!(
+            preview_label_icon("Photo: Sunset"),
+            Some((Icon::Image, false))
+        );
+        assert_eq!(
+            preview_label_icon("Video (0:15)"),
+            Some((Icon::Video, false))
+        );
+        assert_eq!(
+            preview_label_icon("Voice message (0:07)"),
+            Some((Icon::Mic, false))
+        );
+        assert_eq!(
+            preview_label_icon("Document: spec.pdf"),
+            Some((Icon::FileText, false))
+        );
+        assert_eq!(preview_label_icon("Sticker"), Some((Icon::Sticker, false)));
+        assert_eq!(preview_label_icon("Voice call"), Some((Icon::Phone, false)));
+        assert_eq!(
+            preview_label_icon("Missed voice call"),
+            Some((Icon::PhoneMissed, true))
+        );
+        assert_eq!(
+            preview_label_icon("Missed video call"),
+            Some((Icon::VideoOff, true))
+        );
+        assert_eq!(preview_label_icon("Hello world"), None);
     }
 }
