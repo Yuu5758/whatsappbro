@@ -89,12 +89,16 @@ jobs:
           $arch = if ($target.StartsWith("aarch64")) { "aarch64" } else { "x86_64" }
           $version = $env:RELEASE_TAG.TrimStart("v")
           $numeric = $version.Split("-")[0]
+          $workspace = $env:GITHUB_WORKSPACE
+          $binary = Join-Path $workspace "target\$target\release\whatsappbro.exe"
+          $outputDir = Join-Path $workspace "dist"
+          if (-not (Test-Path $binary)) { throw "Release binary not found: $binary" }
           & $iscc `
             "/DVersion=$version" `
             "/DNumericVersion=$numeric" `
             "/DArch=$arch" `
-            "/DBinary=target\$target\release\whatsappbro.exe" `
-            "/DOutputDir=dist" `
+            "/DBinary=$binary" `
+            "/DOutputDir=$outputDir" `
             "packaging\windows\whatsappbro.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
