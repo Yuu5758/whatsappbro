@@ -70,6 +70,7 @@ pub fn lights_overhang(ctx: &egui::Context) -> f32 {
 pub enum Destination {
     Chats,
     Calls,
+    Music,
     Starred,
     Archived,
     Locked,
@@ -83,6 +84,7 @@ impl Destination {
         match self {
             Self::Chats => chats && !app.show_archived && !app.locked_folder_open(),
             Self::Calls => app.page == Page::Calls,
+            Self::Music => app.page == Page::Music,
             Self::Starred => app.page == Page::Chats && app.show_starred,
             Self::Archived => chats && app.show_archived,
             Self::Locked => chats && app.locked_folder_open(),
@@ -125,6 +127,11 @@ impl Destination {
             Self::Calls => {
                 if app.page != Page::Calls {
                     actions.push(Action::Open(Page::Calls));
+                }
+            }
+            Self::Music => {
+                if app.page != Page::Music {
+                    actions.push(Action::Open(Page::Music));
                 }
             }
             Self::Starred => {
@@ -212,7 +219,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             .filter(|destination| destination.offered(app))
             .collect();
             let foot = bottom.len() as f32 * (PLATE + GAP) + GAP + AVATAR + GAP;
-            let minimum = 2.0 * CELL + foot + CELL + GAP + MIN_AVATARS;
+            let minimum = 3.0 * CELL + foot + CELL + GAP + MIN_AVATARS;
             let height = ui.available_height().max(minimum);
             egui::ScrollArea::vertical()
                 .id_salt("navigation-rail")
@@ -220,7 +227,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                 .min_scrolled_height(0.0)
                 .show(ui, |ui| {
                     ui.set_height(height);
-                    for destination in [Destination::Chats, Destination::Calls] {
+                    for destination in [Destination::Chats, Destination::Calls, Destination::Music] {
                         destination_button(app, ui, &palette, destination, CELL);
                     }
                     show_list_button(app, ui, &palette);
@@ -266,7 +273,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             } else {
                 28.0 + more.len() as f32 * (WIDE_ROW + 2.0)
             };
-            let minimum = 2.0 * (WIDE_ROW + 2.0) + more_h + foot + 12.0;
+            let minimum = 3.0 * (WIDE_ROW + 2.0) + more_h + foot + 12.0;
             let height = ui.available_height().max(minimum);
             egui::ScrollArea::vertical()
                 .id_salt("navigation-rail")
@@ -274,7 +281,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                 .min_scrolled_height(0.0)
                 .show(ui, |ui| {
                     ui.set_height(height);
-                    for destination in [Destination::Chats, Destination::Calls] {
+                    for destination in [Destination::Chats, Destination::Calls, Destination::Music] {
                         wide_destination_row(app, ui, &palette, destination);
                         ui.add_space(2.0);
                     }
@@ -329,6 +336,10 @@ fn wide_destination_row(
             let name = gettext(app.locale, "Calls").into_owned();
             let tip = format!("{name} ({})", super::keys::label("Ctrl+Shift+2"));
             (Icon::Phone, Stop::Calls, name, tip)
+        }
+        Destination::Music => {
+            let name = gettext(app.locale, "Music").into_owned();
+            (Icon::Music, Stop::Music, name.clone(), name)
         }
         Destination::Starred => {
             let name = gettext(app.locale, "Starred").into_owned();
@@ -507,6 +518,11 @@ fn destination_button(
                 super::keys::label("Ctrl+Shift+2")
             ),
         ),
+        Destination::Music => (
+            Icon::Music,
+            Stop::Music,
+            gettext(app.locale, "Music").into_owned(),
+        ),
         Destination::Starred => (
             Icon::Star,
             Stop::Starred,
@@ -613,6 +629,7 @@ mod tests {
             [
                 Destination::Chats,
                 Destination::Calls,
+                Destination::Music,
                 Destination::Starred,
                 Destination::Archived,
                 Destination::Locked,
@@ -630,6 +647,8 @@ mod tests {
         assert_eq!(lit(&app), [Destination::Starred]);
         app.page = Page::Calls;
         assert_eq!(lit(&app), [Destination::Calls]);
+        app.page = Page::Music;
+        assert_eq!(lit(&app), [Destination::Music]);
         app.page = Page::Wallpaper;
         assert_eq!(lit(&app), [Destination::Settings]);
     }

@@ -2062,6 +2062,8 @@ pub enum Page {
     Chats,
     /// Every call of the account, newest first.
     Calls,
+    /// Embedded BitChord music player.
+    Music,
     Settings,
     Wallpaper,
 }

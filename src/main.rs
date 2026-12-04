@@ -189,6 +189,9 @@ impl Drop for RemoveOnDrop {
 }
 
 fn main() -> eframe::Result<()> {
+    if let Some(code) = whatsappbro_music::maybe_run_login_child() {
+        std::process::exit(code);
+    }
     let result = run();
     // A Windows release has no console, so an error that ends the start
     // would otherwise leave the reader nothing to see (#349). `run` has
@@ -475,6 +478,9 @@ fn run() -> eframe::Result<()> {
                 Box::new(move |cc| {
                     let mut app = lease.take(&cc.egui_ctx);
                     app.attach(&cc.egui_ctx);
+                    if !demo {
+                        app.init_music(&cc.egui_ctx, cc.gl.as_deref());
+                    }
                     #[cfg(target_os = "linux")]
                     app.attach_clipboard(
                         raw_window_handle::HasDisplayHandle::display_handle(cc)
