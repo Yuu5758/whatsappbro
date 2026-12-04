@@ -1,6 +1,6 @@
 [package]
 name = "whatsappbro"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -9,6 +9,9 @@ homepage = "https://github.com/Yuu5758/whatsappbro"
 repository = "https://github.com/Yuu5758/whatsappbro"
 keywords = ["whatsapp", "chat", "egui", "messaging"]
 categories = ["gui"]
+
+[workspace]
+members = [".", "music"]
 
 [lib]
 name = "whatsappbro"
@@ -145,7 +148,7 @@ mp4 = { git = "https://github.com/crmne/mp4-rust", rev = "35560e94f5e871a2b2d88b
 # which an MP4 with a picture and a sound track plays a tenth of a second of
 # its sound (0.23.0 was cut from the 0.22 branch without it). Drop the pin at
 # the first release with it.
-rodio = { git = "https://github.com/crmne/rodio", rev = "742090d57a4c83b23bd990ba0dcf939d09dbeb94", default-features = false, features = ["mp3", "mp4", "wav", "vorbis"] }
+rodio = { git = "https://github.com/crmne/rodio", rev = "742090d57a4c83b23bd990ba0dcf939d09dbeb94", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-flac", "symphonia-alac", "symphonia-wav", "symphonia-mp3", "symphonia-vorbis"] }
 # The ring a microphone's samples cross from the audio thread to the reader,
 # which never waits or allocates on the audio thread. Already in the tree.
 rtrb = "0.3"
@@ -219,6 +222,7 @@ fastframe-file = { git = "https://github.com/crmne/fastframe", tag = "v0.17.1" }
 fastframe-audio = { git = "https://github.com/crmne/fastframe", tag = "v0.17.1" }
 # Self-update from GitHub releases with signed checksums, a helper and rollback.
 fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.17.1", features = ["reqwest"] }
+whatsappbro-music = { path = "music" }
 
 [patch.crates-io]
 # crmne/egui apps-0.36.2, shared with Spotifast, RekordFlash and TonePush: egui

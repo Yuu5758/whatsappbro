@@ -137,7 +137,7 @@ fn list_pane_only(app: &App) -> bool {
     match app.page {
         Page::Chats => app.current_chat().is_none(),
         Page::Calls => app.current_chat().is_none() || !app.call_picked(),
-        Page::Settings | Page::Wallpaper => false,
+        Page::Music | Page::Settings | Page::Wallpaper => false,
     }
 }
 
@@ -160,9 +160,15 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     // too little room for it and the conversation, the list and the rail
     // step aside while the panel is open. The Calls tab's history needs the
     // full list pane: only the chats collapse into the rail's avatars.
-    let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded || app.page == Page::Calls;
-    let list_width = if full_list {
+    let show_chat_list =
+        (app.sidebar_mode() == SidebarDisplayMode::Expanded || app.page == Page::Calls)
+            && app.page != Page::Music;
+    let expanded_rail =
+        app.sidebar_mode() == SidebarDisplayMode::Expanded || app.page == Page::Calls;
+    let list_width = if show_chat_list {
         rail::WIDE_WIDTH + app.settings.sidebar_width
+    } else if expanded_rail {
+        rail::WIDE_WIDTH
     } else {
         chats::compact_width(ui.ctx())
     };
@@ -171,14 +177,29 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     if macos_title_strip(app, ui.ctx()) {
         title_strip(app, ui);
     }
+    let modal_rect = ui.available_rect_before_wrap();
     if !narrow(ui.ctx()) && !crowded {
-        rail::show(app, ui, !full_list);
-        if full_list {
+        rail::show(app, ui, !expanded_rail);
+        if show_chat_list {
             chats::show(app, ui);
         }
     }
-    let search_overlay = pane::show(app, ui);
-    let info_overlay = info::show(app, ui);
+    if app.page != Page::Music && app.has_music_track() {
+        let panel = egui::Panel::bottom("whatsappbro-music-mini")
+            .resizable(false)
+            .exact_size(58.0)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(app.palette.panel));
+        let mut open_music = false;
+        panel.show(ui, |ui| {
+            open_music = app.show_music_mini_bar(ui);
+        });
+        if open_music {
+            app.actions.push(Action::Open(Page::Music));
+        }
+    }
+    let search_overlay = (app.page != Page::Music).then(|| pane::show(app, ui)).flatten();
+    let info_overlay = (app.page != Page::Music).then(|| info::show(app, ui)).flatten();
     egui::CentralPanel::default()
         .frame(central_frame(app))
         .show(ui, |ui| {
@@ -198,6 +219,7 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
                     banner(app, ui);
                     calls::show(app, ui);
                 }
+                Page::Music => app.show_music_page(ui),
                 Page::Wallpaper => settings::wallpaper_show(app, ui),
             }
         });
@@ -206,6 +228,9 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     }
     if let Some(region) = info_overlay {
         info::show_overlay(app, ui.ctx(), region);
+    }
+    if app.page != Page::Music {
+        app.show_music_modal(ui.ctx(), modal_rect);
     }
 }
 
@@ -333,6 +358,9 @@ fn central_background(app: &App) -> egui::Color32 {
 }
 
 fn central_frame(app: &App) -> Frame {
+    if app.page == Page::Music {
+        return Frame::NONE;
+    }
     let stroke = if app.page == Page::Wallpaper {
         let color = if app.palette.dark {
             egui::Color32::from_rgba_unmultiplied(233, 237, 239, 32)
@@ -1125,6 +1153,9 @@ mod idle_tests {
 
         app.page = Page::Settings;
         assert_eq!(central_frame(&app).fill, app.palette.panel);
+
+        app.page = Page::Music;
+        assert_eq!(central_frame(&app).fill, egui::Color32::TRANSPARENT);
     }
 
     #[test]

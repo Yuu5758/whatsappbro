@@ -1,0 +1,579 @@
+//! Dialogs: new and edited playlists, collaborators, confirmations, and their parts.
+
+use egui::{Color32, Rect, Ui};
+
+use crate::backend::Req;
+use crate::model::Target;
+use crate::theme;
+
+use super::{Action, App, BackupPrompt, Dialog, Page, notes, pages, widgets};
+
+impl App {
+    pub(super) fn draw_dialog(&mut self, ctx: &egui::Context) {
+        // The backup-stream prompt, below every dialog: a dialog over it would be its own.
+        if self.dialog.is_none() && self.draw_backup_prompt(ctx, false) {
+            return;
+        }
+        if let Some(Dialog::ConfirmClearCache) = &self.dialog {
+            let mut body = "Saved covers, translated lyrics and the lyrics check's browser data are deleted. They come back as you play and browse. Your library and your downloads stay as they are.".to_owned();
+            if let Some(n) = self.storage.known().map(|u| u.cache).filter(|n| *n > 0) {
+                body.push_str(&format!(" This frees up {}.", crate::cache::format_size(n)));
+            }
+            match confirm(ctx, "Clear the cache?", &body, "Clear cache", "Clear cache") {
+                Some(true) => {
+                    self.clear_cache(ctx);
+                    self.dialog = None;
+                }
+                Some(false) => self.dialog = None,
+                None => {}
+            }
+            return;
+        }
+        if let Some(Dialog::ConfirmRemoveDownloads) = &self.dialog {
+            let mut body = "Every downloaded song is deleted. They stay in your library and stream again when you play them, so they'll need a connection.".to_owned();
+            if let Some(n) = self.storage.known().map(|u| u.downloads).filter(|n| *n > 0) {
+                body.push_str(&format!(" This frees up {}.", crate::cache::format_size(n)));
+            }
+            match confirm(ctx, "Remove all downloads?", &body, "Remove all", "Remove all downloads") {
+                Some(true) => {
+                    self.remove_downloads(ctx);
+                    self.dialog = None;
+                }
+                Some(false) => self.dialog = None,
+                None => {}
+            }
+            return;
+        }
+        if let Some(Dialog::ArtistAbout { name, description, avatar, subscribers }) = &self.dialog {
+            let (name, description, avatar, subscribers) = (name.clone(), description.clone(), avatar.clone(), *subscribers);
+            if artist_about(ctx, &name, &description, avatar.as_deref(), subscribers) {
+                self.dialog = None;
+            }
+            return;
+        }
+        if let Some(Dialog::ConfirmDelete { id, title }) = &self.dialog {
+            let (id, title) = (id.clone(), title.clone());
+            let body = format!("\u{201c}{title}\u{201d} will be removed from your YouTube Music library. This can't be undone.");
+            match confirm(ctx, "Delete playlist?", &body, "Delete", "Delete playlist") {
+                Some(true) => {
+                    self.dialog = None;
+                    self.delete_soon(id);
+                }
+                Some(false) => self.dialog = None,
+                None => {}
+            }
+            return;
+        }
+        let Some(mut dialog) = self.dialog.take() else { return };
+        let accent = self.accent_color();
+        let mut done = false;
+        let heading = match &dialog {
+            Dialog::PickPlaylist { .. } => "Add to playlist",
+            Dialog::NewPlaylist { .. } => "New playlist",
+            Dialog::EditPlaylist { .. } => "Edit playlist",
+            Dialog::ConfirmDelete { .. } => "Delete playlist",
+            Dialog::ConfirmClearCache => "Clear cache",
+            Dialog::ConfirmRemoveDownloads => "Remove all downloads",
+            Dialog::ConfirmDownload { .. } => "Download",
+            Dialog::ConfirmAddDuplicates { .. } => "Already in the playlist",
+            Dialog::Collaborate { .. } => "Collaborate",
+            Dialog::ArtistAbout { .. } => "About",
+        };
+        // A distinct area id per dialog kind. egui keeps an area's previous size when its
+        // content shrinks, so a small dialog opened after a big one (the duplicates
+        // question after "Add to playlist") would otherwise get the stale, taller rect
+        // and draw with a large empty gap below its buttons.
+        let modal_id = egui::Id::new((
+            "playlist-dialog",
+            match &dialog {
+                Dialog::PickPlaylist { .. } => 0,
+                Dialog::NewPlaylist { .. } => 1,
+                Dialog::EditPlaylist { .. } => 2,
+                Dialog::ConfirmAddDuplicates { .. } => 3,
+                Dialog::ConfirmDownload { .. } => 4,
+                Dialog::Collaborate { .. } => 5,
+                Dialog::ConfirmDelete { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmRemoveDownloads | Dialog::ArtistAbout { .. } => 6,
+            },
+        ));
+        // The same modal card as "Delete playlist?" and the update dialog.
+        let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+            ui.set_width(440.0_f32.min(crate::screen_rect(ctx).width() - 48.0));
+            egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
+                ui.add_space(18.0);
+                match &mut dialog {
+                    Dialog::PickPlaylist { tracks, query } => {
+                        if dialog_row(ui, None, Some(theme::icon::LIST_PLUS), "New playlist") {
+                            self.actions.push(Action::NewPlaylist(tracks.clone()));
+                            done = true;
+                        }
+                        ui.add_space(6.0);
+                        pages::divider(ui);
+                        ui.add_space(6.0);
+                        let cards = self.library.as_ref().map(|l| l.playlists.clone()).unwrap_or_default();
+                        let order = super::collections::pinned_first(&self.pinned, &cards, 0..cards.len());
+                        let changed = search_field(ui, query);
+                        ui.add_space(6.0);
+                        let mut shown = 0;
+                        // As tall as the list, up to 340: the modal's last size caps the room
+                        // the list gets, so without a floor it stays one row high after a search.
+                        let mut list = egui::ScrollArea::vertical().max_height(340.0).min_scrolled_height(340.0).auto_shrink([false, true]);
+                        if changed { list = list.vertical_scroll_offset(0.0); }
+                        list.show(ui, |ui| {
+                            for card in order.into_iter().map(|i| &cards[i]) {
+                                if let Target::Playlist(id) = &card.target {
+                                    if !id.starts_with("PL") || !(query.trim().is_empty() || super::sorts::has_words(&card.title, query)) { continue; }
+                                    shown += 1;
+                                    // Keyed by playlist, so a row the list shifts under a press
+                                    // isn't clicked in its place.
+                                    if ui.push_id(id, |ui| dialog_row(ui, Some(&card.thumbs), None, &card.title)).inner {
+                                        self.backend.request(Req::AddToPlaylist { playlist_id: id.clone(), tracks: tracks.clone(), duplicates: crate::ytm::Duplicates::Ask });
+                                        done = true;
+                                    }
+                                }
+                            }
+                        });
+                        if shown == 0 && !query.trim().is_empty() {
+                            ui.add_space(10.0);
+                            ui.label(egui::RichText::new("No results").font(theme::regular(14.0)).color(theme::text_dim()));
+                        }
+                    }
+                    Dialog::NewPlaylist { title, tracks } => {
+                        let name = text_field(ui, "Name", title, false, "My playlist");
+                        if ui.memory(|m| m.focused().is_none()) { name.request_focus(); }
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("Private · only you can see it").font(theme::regular(12.5)).color(theme::text_faint()));
+                        ui.add_space(24.0);
+                        let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let (ok, _, cancel) = dialog_buttons(ui, "Create", None, !title.trim().is_empty(), accent);
+                        if (ok || enter) && !title.trim().is_empty() {
+                            self.backend.request(Req::CreatePlaylist { title: title.trim().to_owned(), video_ids: tracks.iter().map(|t| t.id.clone()).collect() });
+                            done = true;
+                        }
+                        done |= cancel;
+                    }
+                    Dialog::EditPlaylist { id, title, description, privacy } => {
+                        text_field(ui, "Name", title, false, "Playlist name");
+                        ui.add_space(16.0);
+                        text_field(ui, "Description", description, true, "Add an optional description");
+                        ui.add_space(16.0);
+                        field_label(ui, "Visibility");
+                        privacy_picker(ui, privacy);
+                        ui.add_space(26.0);
+                        let (ok, _, cancel) = dialog_buttons(ui, "Save", None, !title.trim().is_empty(), accent);
+                        if ok {
+                            self.backend.request(Req::EditPlaylist { id: id.clone(), title: title.trim().to_owned(), description: description.clone(), privacy: privacy.clone() });
+                            done = true;
+                        }
+                        done |= cancel;
+                    }
+                    Dialog::ConfirmDownload { target, title, tracks, count } => {
+                        let what = if target.is_some() { format!("\u{201c}{title}\u{201d} has {count} songs") } else { format!("{count} songs are") };
+                        let body = format!("{what} not downloaded yet. They download in the background, and the song that's playing goes first.");
+                        ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+                        ui.add_space(22.0);
+                        let (ok, _, cancel) = dialog_buttons(ui, &format!("Download {count} songs"), None, true, accent);
+                        if ok {
+                            let (target, title, tracks) = (target.clone(), title.clone(), Some(std::mem::take(tracks)));
+                            self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: true });
+                        }
+                        done = ok || cancel;
+                    }
+                    Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates } => {
+                        let body = duplicates_body(playlist_title, duplicates);
+                        ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+                        ui.add_space(22.0);
+                        // Of several songs, adding just the new ones is the likely answer.
+                        let (add, skip, cancel) = if tracks.len() > 1 {
+                            let (skip, add, cancel) = dialog_buttons(ui, "Skip duplicates", Some("Add anyway"), true, accent);
+                            (add, skip, cancel)
+                        } else {
+                            dialog_buttons(ui, "Add anyway", None, true, accent)
+                        };
+                        if add || skip {
+                            let how = if add { crate::ytm::Duplicates::Add } else { crate::ytm::Duplicates::Skip };
+                            self.backend.request(Req::AddToPlaylist { playlist_id: playlist_id.clone(), tracks: tracks.clone(), duplicates: how });
+                        }
+                        done = add || skip || cancel;
+                    }
+                    Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
+                    Dialog::ConfirmDelete { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmRemoveDownloads | Dialog::ArtistAbout { .. } => unreachable!("drawn by their own cards"),
+                }
+            });
+        });
+        let dismissed = modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if !done && !dismissed { self.dialog = Some(dialog); }
+    }
+
+    /// The prompt a refused bot-checked stream opens: turn the backup stream on (and
+    /// pick the song up where it stopped), open it in Settings, or dismiss it.
+    pub(super) fn draw_backup_prompt(&mut self, ctx: &egui::Context, compact: bool) -> bool {
+        if self.backup_prompt != BackupPrompt::Open {
+            return false;
+        }
+        if self.backup_stream {
+            self.backup_prompt = BackupPrompt::Hidden;
+            return false;
+        }
+
+        let id = egui::Id::new("backup-stream-dialog");
+        let surface = notes::surface();
+        // The collapsed pill only has room for the message and one row of buttons.
+        let short = compact && crate::screen_rect(ctx).height() < 90.0;
+        let surface = if short { surface.inner_margin(5.0) } else if compact { surface.inner_margin(8.0) } else { surface };
+        let modal = egui::Modal::new(id).frame(surface).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+            if compact {
+                ui.set_width(310.0_f32.min(crate::screen_rect(ctx).width() - 28.0).max(0.0));
+                if short {
+                    ui.label("Backup stream requires sign-in.");
+                } else {
+                    ui.label(egui::RichText::new("Use the backup stream?").font(theme::bold(15.0)));
+                    ui.label("It can resume this song. A sign-in is required.");
+                }
+                return ui.horizontal_wrapped(|ui| {
+                    let enable = ui.button("Turn it on").clicked();
+                    let open = ui.button("Settings").clicked();
+                    let dismiss = ui.button("Not now").clicked();
+                    (enable, open, dismiss)
+                }).inner;
+            }
+            ui.set_width(400.0_f32.min(crate::screen_rect(ctx).width() - 48.0));
+            egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+                ui.label(egui::RichText::new("Some songs stop on this network").font(theme::bold(22.0)).color(theme::text()));
+                ui.add_space(10.0);
+                let body = "YouTube refuses this network's usual stream partway through a song, on a VPN or the like. The backup stream plays through that; it needs a sign-in, and starts each song a little slower.";
+                ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+                ui.add_space(22.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let enable = widgets::pill(ui, "Turn it on", None, true).clicked();
+                    let open = widgets::pill(ui, "Open Settings", None, false).clicked();
+                    let dismiss = widgets::pill(ui, "Not now", None, false).clicked();
+                    (enable, open, dismiss)
+                }).inner
+            }).inner
+        });
+        let (enable, open, dismiss) = modal.inner;
+        let pressed_outside = modal.is_top_modal && ctx.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::PointerButton { pos, pressed: true, .. } if !modal.response.rect.contains(*pos))
+            })
+        });
+        if enable || open || dismiss || pressed_outside || modal.should_close() {
+            self.backup_prompt = BackupPrompt::Dismissed;
+        }
+        if enable {
+            self.backup_stream = true;
+            self.backend.set_backup_stream(true);
+            // The song waits where it stopped: reopen it there, now on the backup stream.
+            if let Some(at) = self.resume_at {
+                self.play_current_at(at, false);
+            }
+        }
+        if open {
+            self.settings_search.clear();
+            self.settings_tab = pages::SettingsTab::General;
+            self.reveal_backup_setting = true;
+            self.go(Page::Settings);
+            if compact {
+                self.mini.request(false);
+                ctx.request_repaint();
+            }
+        }
+        true
+    }
+
+    /// The Collaborate dialog's body: the two switches, the invite link and who has
+    /// joined. True once it's closed.
+    fn collaborate_dialog(&mut self, ui: &mut Ui, info: &mut Option<crate::ytm::Collaboration>, busy: &mut bool, confirm_off: &mut bool, accent: Color32) -> bool {
+        use crate::ytm::CollabChange;
+        let Some(c) = info.clone() else {
+            ui.label(egui::RichText::new("Loading…").font(theme::regular(14.0)).color(theme::text_dim()));
+            ui.add_space(24.0);
+            return done_button(ui);
+        };
+        let mut change = None;
+        if *confirm_off {
+            ui.label(egui::RichText::new("Turn off collaboration?").font(theme::semibold(15.0)).color(theme::text()));
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("Collaborators will be removed from the playlist. Songs they added stay.").font(theme::regular(13.0)).color(theme::text_dim()));
+            ui.add_space(24.0);
+            let (ok, _, cancel) = dialog_buttons(ui, "Turn off", None, !*busy, accent);
+            if ok {
+                change = Some(CollabChange::Collaborate(false));
+            }
+            if ok || cancel {
+                *confirm_off = false;
+            }
+        } else {
+            ui.add_enabled_ui(!*busy, |ui| {
+                let desc = if c.private && !c.on { "Collaborators can add songs. Makes this private playlist unlisted." } else { "Collaborators can add songs." };
+                pages::setting_row(ui, "Collaborate", Some(desc), |ui| {
+                    let mut on = c.on;
+                    if pages::toggle(ui, &mut on, "Collaborate").changed() {
+                        if on { change = Some(CollabChange::Collaborate(true)) } else { *confirm_off = true }
+                    }
+                });
+                if c.on {
+                    pages::setting_row(ui, "Allow new collaborators", Some("Turn off to stop new people joining with the link."), |ui| {
+                        let mut on = c.allow_new;
+                        if pages::toggle(ui, &mut on, "Allow new collaborators").changed() {
+                            change = Some(CollabChange::AllowNew(on));
+                        }
+                    });
+                }
+            });
+            if c.on {
+                ui.add_space(10.0);
+                if let Some(link) = c.invite_link.as_deref().filter(|_| c.allow_new) {
+                    if widgets::pill(ui, "Copy invite link", Some(theme::icon::LINK), true).clicked() {
+                        ui.ctx().copy_text(link.to_owned());
+                        self.toast("Invite link copied. Whoever opens it can add songs.");
+                    }
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Send the link to the people you want to add. They join from YouTube Music.").font(theme::regular(12.5)).color(theme::text_faint()));
+                } else {
+                    ui.label(egui::RichText::new("New collaborators can't join. Turn on Allow new collaborators for an invite link.").font(theme::regular(12.5)).color(theme::text_faint()));
+                }
+                ui.add_space(16.0);
+                field_label(ui, "Collaborators");
+                if c.collaborators.is_empty() {
+                    ui.label(egui::RichText::new("No one has joined yet.").font(theme::regular(13.5)).color(theme::text_dim()));
+                }
+                for name in &c.collaborators {
+                    ui.label(egui::RichText::new(name).font(theme::regular(14.0)).color(theme::text()));
+                    ui.add_space(4.0);
+                }
+            }
+            ui.add_space(24.0);
+            // Each switch applies right away, so there's nothing to cancel.
+            if done_button(ui) {
+                return true;
+            }
+        }
+        if let Some(change) = change {
+            *busy = true;
+            self.backend.request(Req::SetCollaboration { info: c, change });
+        }
+        false
+    }
+}
+
+fn field_label(ui: &mut Ui, label: &str) {
+    ui.label(egui::RichText::new(label).font(theme::semibold(13.0)).color(theme::text_dim()));
+    ui.add_space(8.0);
+}
+
+/// The playlist picker's search box, focused as it opens so typing narrows the list at once.
+/// Whether the query changed.
+fn search_field(ui: &mut Ui, query: &mut String) -> bool {
+    use egui::{Sense, pos2, vec2};
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+    ui.painter().rect_filled(rect, 19.0, theme::glass(0.08));
+    widgets::icon_at(ui, pos2(rect.left() + 18.0, rect.center().y), theme::icon::SEARCH, 15.0, theme::text_dim());
+    let inner = egui::Rect::from_min_max(pos2(rect.left() + 34.0, rect.top() + 3.0), pos2(rect.right() - 12.0, rect.bottom() - 3.0));
+    let edit = ui.put(
+        inner,
+        egui::TextEdit::singleline(query)
+            .hint_text(egui::RichText::new("Search playlists").color(theme::text_faint()))
+            .font(theme::regular(14.0))
+            .frame(egui::Frame::NONE)
+            .horizontal_align(egui::Align::LEFT).vertical_align(egui::Align::Center)
+            .desired_width(inner.width()),
+    );
+    if ui.memory(|m| m.focused().is_none()) {
+        edit.request_focus();
+    }
+    edit.changed()
+}
+
+/// A labelled text box on a glass fill, like the jam and transfer pages' inputs.
+pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline: bool, hint: &str) -> egui::Response {
+    use egui::{Sense, vec2};
+    if !label.is_empty() {
+        field_label(ui, label);
+    }
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if multiline { 96.0 } else { 42.0 }), Sense::hover());
+    // Painted first, so the text box draws over it.
+    let bg = ui.painter().add(egui::Shape::Noop);
+    let inner = rect.shrink2(vec2(14.0, if multiline { 10.0 } else { 4.0 }));
+    let edit = if multiline { egui::TextEdit::multiline(text).desired_rows(4) } else { egui::TextEdit::singleline(text).horizontal_align(egui::Align::LEFT).vertical_align(egui::Align::Center) };
+    let resp = ui.put(
+        inner,
+        edit.hint_text(egui::RichText::new(hint).color(theme::text_faint())).font(theme::regular(14.0)).frame(egui::Frame::NONE).desired_width(inner.width()),
+    );
+    let focus = theme::anim_bool(ui.ctx(), resp.id.with("focus"), resp.has_focus(), 0.15);
+    ui.painter().set(bg, egui::Shape::Vec(vec![
+        egui::Shape::rect_filled(rect, 10.0, theme::glass(0.08 + 0.03 * focus)),
+        egui::Shape::rect_stroke(rect, 10.0, egui::Stroke::new(1.0, theme::glass(0.06 + 0.18 * focus)), egui::StrokeKind::Inside),
+    ]));
+    resp
+}
+
+/// Private / Unlisted / Public as one segmented control; nothing picked keeps the current setting.
+fn privacy_picker(ui: &mut Ui, privacy: &mut Option<String>) {
+    use egui::{Sense, vec2};
+    let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+    ui.painter().rect_filled(track, 10.0, theme::glass(0.08));
+    let options = [("PRIVATE", "Private"), ("UNLISTED", "Unlisted"), ("PUBLIC", "Public")];
+    let w = (track.width() - 6.0) / options.len() as f32;
+    for (i, (value, label)) in options.into_iter().enumerate() {
+        let r = egui::Rect::from_min_size(track.min + vec2(3.0 + w * i as f32, 3.0), vec2(w, track.height() - 6.0));
+        let resp = widgets::named(ui.interact(r, ui.id().with(("privacy", value)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let on = privacy.as_deref() == Some(value);
+        let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), on, 0.15);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+        let fill = theme::lerp_color(theme::glass(0.06 * h), theme::text(), s);
+        if fill.a() > 0 { ui.painter().rect_filled(r, 8.0, fill); }
+        let color = theme::lerp_color(theme::with_alpha(theme::text(), 0.7 + 0.3 * h), theme::on_text(), s);
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, theme::semibold(13.0), color);
+        if resp.clicked() {
+            *privacy = if on { None } else { Some(value.to_owned()) };
+        }
+    }
+    if privacy.is_none() {
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("Unchanged. Pick one to change who can see it.").font(theme::regular(12.5)).color(theme::text_faint()));
+    }
+}
+
+/// Which songs `playlist` has already, by title: the first three, and how many more.
+/// None named: YouTube Music only said some are.
+fn duplicates_body(playlist: &str, duplicates: &[String]) -> String {
+    if duplicates.is_empty() {
+        return format!("Some of these songs are already in “{playlist}”. Add them anyway?");
+    }
+    let shown = duplicates.len().min(3);
+    let songs = duplicates[..shown].join(", ");
+    if duplicates.len() == 1 {
+        format!("“{songs}” is already in “{playlist}”. Add it anyway?")
+    } else if duplicates.len() == shown {
+        format!("These {} songs are already in “{playlist}”: {songs}. Add them anyway?", duplicates.len())
+    } else {
+        format!("These {} songs are already in “{playlist}”: {songs} and {} more. Add them anyway?", duplicates.len(), duplicates.len() - shown)
+    }
+}
+
+/// Cancel, an optional middle pill and a primary button, right-aligned:
+/// (primary clicked, middle clicked, cancel clicked).
+fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: bool, accent: Color32) -> (bool, bool, bool) {
+    use egui::{Sense, vec2};
+    let (mut ok, mut middle_clicked, mut cancel) = (false, false, false);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let fg = if accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 480 { Color32::from_gray(15) } else { Color32::WHITE };
+        let g = ui.painter().layout_no_wrap(primary.to_owned(), theme::semibold(14.0), fg);
+        let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 40.0, 38.0), if enabled { Sense::click() } else { Sense::hover() });
+        let resp = widgets::named(resp, primary);
+        let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.15);
+        let fill = theme::lerp_color(accent, Color32::WHITE, 0.12 * h);
+        ui.painter().rect_filled(rect, 19.0, theme::with_alpha(fill, if enabled { 1.0 } else { 0.35 }));
+        ui.painter().galley_with_override_text_color(rect.center() - g.size() / 2.0, g, theme::with_alpha(fg, if enabled { 1.0 } else { 0.6 }));
+        ok = resp.clicked();
+        if let Some(pill) = middle {
+            middle_clicked = widgets::pill(ui, pill, None, false).clicked();
+        }
+        cancel = widgets::pill(ui, "Cancel", None, false).clicked();
+    });
+    (ok, middle_clicked, cancel)
+}
+
+/// A lone right-aligned Done for a dialog whose changes apply as they're made.
+fn done_button(ui: &mut Ui) -> bool {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, "Done", None, true).clicked()).inner
+}
+
+/// A playlist (or "New playlist") row in the Add to playlist dialog.
+fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option<char>, label: &str) -> bool {
+    use egui::{Sense, pos2, vec2};
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+    let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    if h > 0.0 { ui.painter().rect_filled(rect, 10.0, theme::glass(0.08 * h)); }
+    let art = egui::Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), vec2(40.0, 40.0));
+    match (thumbs, glyph) {
+        (Some(t), _) => widgets::paint_cover(ui, art, t, 6.0, 1.0),
+        (None, Some(g)) => {
+            ui.painter().rect_filled(art, 6.0, theme::glass(0.1));
+            widgets::icon_at(ui, art.center(), g, 18.0, theme::text());
+        }
+        _ => {}
+    }
+    let x = art.right() + 14.0;
+    widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, theme::semibold(14.0), theme::text(), rect.right() - x - 10.0);
+    resp.clicked()
+}
+
+/// A question like "Delete playlist?" as a modal card, its answer in red: Some(true)
+/// yes, Some(false) cancel, None still open. `name` is the button's, for screen readers.
+fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &str) -> Option<bool> {
+    let mut answer = None;
+    let modal = egui::Modal::new(egui::Id::new("confirm-delete")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+        ui.set_width(400.0_f32.min(crate::screen_rect(ctx).width() - 48.0));
+        egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
+            ui.add_space(10.0);
+            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+            ui.add_space(22.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                // Destructive action in red, white text.
+                let g = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), Color32::WHITE);
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 40.0, 38.0), egui::Sense::click());
+                let resp = widgets::named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+                ui.painter().rect_filled(rect, 19.0, theme::lerp_color(Color32::from_rgb(214, 40, 57), Color32::from_rgb(236, 56, 72), h));
+                ui.painter().galley(rect.center() - g.size() / 2.0, g, Color32::WHITE);
+                if resp.clicked() {
+                    answer = Some(true);
+                }
+                if widgets::pill(ui, "Cancel", None, false).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+    });
+    if answer.is_none() && (modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+        answer = Some(false);
+    }
+    answer
+}
+
+/// The artist page's About, opened from the card on the banner: the channel's picture,
+/// its name and how many listen, and the full description the card only previews.
+/// True once it's closed.
+fn artist_about(ctx: &egui::Context, name: &str, description: &str, avatar: Option<&str>, subscribers: Option<u64>) -> bool {
+    let mut closed = false;
+    let modal = egui::Modal::new(egui::Id::new("artist-about")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+        ui.set_width(520.0_f32.min(crate::screen_rect(ctx).width() - 48.0));
+        egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(56.0), egui::Sense::hover());
+            match avatar {
+                Some(url) => widgets::paint_remote(ui, url, r, 28.0, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE),
+                None => {
+                    ui.painter().circle_filled(r.center(), 28.0, theme::glass(0.12));
+                    widgets::icon_at(ui, r.center(), theme::icon::CIRCLE_USER, 26.0, theme::text_dim());
+                }
+            }
+            ui.add_space(14.0);
+            ui.label(egui::RichText::new(name).font(theme::bold(22.0)).color(theme::text()));
+            if let Some(s) = subscribers {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(format!("{} subscribers", crate::backend::compact(s))).font(theme::regular(13.0)).color(theme::text_dim()));
+            }
+            ui.add_space(16.0);
+            egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
+                let g = widgets::galley_wrapped(ui, description, theme::regular(14.0), theme::text_dim(), ui.available_width(), usize::MAX);
+                ui.label(g);
+            });
+        });
+    });
+    if modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        closed = true;
+    }
+    closed
+}

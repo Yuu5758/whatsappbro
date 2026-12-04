@@ -985,6 +985,8 @@ pub struct App {
     announced_offline: bool,
     /// "Connecting" is spoken once per offline episode, not on every retry.
     announced_connecting: bool,
+    /// Embedded BitChord music player (`None` in headless tests).
+    music: Option<whatsappbro_music::MusicHost>,
 }
 
 /// A message that flashes after a jump to it, as WhatsApp does.
@@ -1821,6 +1823,7 @@ impl App {
             announcer: Default::default(),
             announced_offline: false,
             announced_connecting: false,
+            music: None,
         };
         // A hand-edited speed snaps to a supported one, so a speed control
         // always shows the speed that plays.
@@ -7180,6 +7183,9 @@ impl App {
     /// from `eframe::App::logic`, after [`Self::background_frame`].
     pub fn window_logic(&mut self, ctx: &egui::Context) {
         self.sync_window_state(ctx);
+        if let Some(music) = &mut self.music {
+            music.tick(ctx, self.page == Page::Music);
+        }
         // Close the window and continue headless when background mode is
         // enabled. Decided here rather than in `frame_ui`, which eframe skips
         // for a minimized window: closing one from the taskbar quit instead.
@@ -11873,7 +11879,52 @@ impl App {
         self.scroll_route.route(ctx, moved, lifted, gliding);
     }
 
+    pub fn init_music(&mut self, ctx: &egui::Context, gl: Option<&eframe::glow::Context>) {
+        if self.music.is_some() {
+            return;
+        }
+        let dir = self.dirs.state.join("music");
+        match whatsappbro_music::MusicHost::new(ctx, gl, dir) {
+            Ok(host) => self.music = Some(host),
+            Err(error) => log::warn!("could not start embedded Music player: {error:#}"),
+        }
+    }
+
+    pub fn has_music_track(&self) -> bool {
+        self.music.as_ref().is_some_and(|m| m.has_track())
+    }
+
+    pub fn show_music_page(&mut self, ui: &mut egui::Ui) {
+        if let Some(music) = &mut self.music {
+            music.show_page(ui);
+        } else {
+            ui.centered_and_justified(|ui| {
+                ui.label("Music player unavailable in headless mode.");
+            });
+        }
+    }
+
+    pub fn show_music_mini_bar(&mut self, ui: &mut egui::Ui) -> bool {
+        let p = self.palette;
+        self.music
+            .as_mut()
+            .is_some_and(|m| m.show_mini_bar(ui, p.text, p.secondary, p.dim, p.accent, p.dark))
+    }
+
+    pub fn music_modal_open(&self) -> bool {
+        self.music.as_ref().is_some_and(|m| m.is_modal_open())
+    }
+
+    pub fn show_music_modal(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        if let Some(music) = &mut self.music {
+            music.show_modal(ctx, rect);
+        }
+    }
+
     pub fn save_state(&mut self) {
+        if let Some(music) = &mut self.music {
+            music.save();
+        }
         if self.settings_dirty {
             self.save_settings();
         }
