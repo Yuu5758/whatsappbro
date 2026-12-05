@@ -4925,7 +4925,7 @@ impl App {
                     published_at: None,
                 };
                 if self.update.as_ref() != Some(&notice) {
-                    self.toast(format!("ZapFast {} is available", notice.version));
+                    self.toast(format!("WhatsappBro {} is available", notice.version));
                 }
                 self.update = Some(notice);
             }
@@ -4986,7 +4986,7 @@ impl App {
                     .into_owned(),
                     crate::calls::CALL_LINKS_OFF => crate::i18n::gettext(
                         self.locale,
-                        "ZapFast can't join group calls yet: open the link on your phone.",
+                        "WhatsappBro can't join group calls yet: open the link on your phone.",
                     )
                     .into_owned(),
                     "Connect to WhatsApp to change disappearing messages." => {
@@ -8134,7 +8134,7 @@ impl App {
                 } else if let Some(url) = crate::safety::external_url(&url) {
                     ctx.open_url(egui::OpenUrl::new_tab(url));
                 } else {
-                    self.toast_error("This link type cannot be opened from ZapFast");
+                    self.toast_error("This link type cannot be opened from WhatsappBro");
                 }
             }
             Action::CopyText(text) => {
@@ -10589,7 +10589,7 @@ impl App {
                 self.start_with_system = crate::autostart::switch(state);
                 if outcome.changed && matches!(state, fastframe_autostart::State::NeedsApproval(_))
                 {
-                    self.toast("Allow ZapFast in System Settings, under Login Items.");
+                    self.toast("Allow WhatsappBro in System Settings, under Login Items.");
                 }
             }
             Err(error) => {

@@ -85,7 +85,7 @@ fn copy_archive_key_in(
         Err(keyring_core::Error::NoEntry) => store
             .build(LEGACY_KEYRING_SERVICE, &old_id, None)
             .map_err(keyring_error)
-            .context("The OS keyring could not open ZapFast's archive key")?
+            .context("The OS keyring could not open WhatsappBro's archive key")?
             .get_secret(),
         other => other,
     };
@@ -176,7 +176,7 @@ fn platform_store() -> Result<std::sync::Arc<dyn CredentialStoreApi>> {
     let store = windows_native_keyring_store::Store::new();
     Ok(store
         .map_err(keyring_error)
-        .context("Unlock your OS keyring and restart ZapFast")?
+        .context("Unlock your OS keyring and restart WhatsappBro")?
         as std::sync::Arc<dyn CredentialStoreApi>)
 }
 
@@ -206,7 +206,7 @@ fn key_from_entry(path: &Path, entry: &keyring_core::Entry) -> Result<Zeroizing<
             create_key(entry)
         }
         Err(error) => {
-            Err(keyring_error(error)).context("Unlock your OS keyring and restart ZapFast")
+            Err(keyring_error(error)).context("Unlock your OS keyring and restart WhatsappBro")
         }
     }
 }

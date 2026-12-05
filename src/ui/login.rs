@@ -334,8 +334,8 @@ mod start_over_tests {
             assert!(super::archive_key_lost(lost), "{lost}");
         }
         for recoverable in [
-            "Unlock your OS keyring and restart ZapFast",
-            "The OS keyring could not open ZapFast's archive key",
+            "Unlock your OS keyring and restart WhatsappBro",
+            "The OS keyring could not open WhatsappBro's archive key",
         ] {
             assert!(!super::archive_key_lost(recoverable), "{recoverable}");
         }

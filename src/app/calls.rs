@@ -1042,7 +1042,7 @@ mod tests {
             "nothing is declined: {sent:?}"
         );
         let said =
-            "Ada is calling Book club. ZapFast can't join group calls yet: answer on your phone.";
+            "Ada is calling Book club. WhatsappBro can't join group calls yet: answer on your phone.";
         assert_eq!(app.notifications.shown.len(), 1);
         assert_eq!(app.notifications.shown[0].title, "Book club");
         assert_eq!(app.notifications.shown[0].body, said);

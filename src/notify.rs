@@ -320,8 +320,8 @@ const ALERT: &[u8] = include_bytes!("../assets/sounds/alert.wav");
 /// sounds go with it when the application bundle carries them.
 fn sound_file(sound: &NotificationSound) -> Option<&'static str> {
     match sound {
-        NotificationSound::Receive => Some("zapfast-receive.wav"),
-        NotificationSound::Alert => Some("zapfast-alert.wav"),
+        NotificationSound::Receive => Some("whatsappbro-receive.wav"),
+        NotificationSound::Alert => Some("whatsappbro-alert.wav"),
         _ => None,
     }
 }
@@ -832,7 +832,7 @@ mod tests {
         let mut notifications = Notifications::default();
         notifications.show(
             "Ada Lovelace".into(),
-            "A test from ZapFast, with a picture".into(),
+            "A test from WhatsappBro, with a picture".into(),
             picture,
             NotificationSound::System,
             NotificationTarget {

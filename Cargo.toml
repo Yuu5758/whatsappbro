@@ -190,10 +190,10 @@ fastframe-theme = { git = "https://github.com/crmne/fastframe", tag = "v0.17.1" 
 fastframe-log = { git = "https://github.com/crmne/fastframe", tag = "v0.17.1" }
 # The tray item: StatusNotifier on Linux, tray-icon on Windows and macOS.
 fastframe-tray = { git = "https://github.com/crmne/fastframe", tag = "v0.17.1" }
-# Keeps ZapFast running without a window, remembers its geometry, recovers it
+# Keeps WhatsappBro running without a window, remembers its geometry, recovers it
 # off screen, and brings it forward on niri.
 fastframe-shell = { git = "https://github.com/crmne/fastframe", tag = "v0.17.1" }
-# Window chrome: centres the macOS traffic lights on ZapFast's own header and
+# Window chrome: centres the macOS traffic lights on WhatsappBro's own header and
 # lets its headers move the window.
 fastframe-titlebar = { git = "https://github.com/crmne/fastframe", tag = "v0.17.1" }
 # One running copy per user: the lock, and the channel a second launch uses.

@@ -1138,8 +1138,8 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+0", "Reset zoom"),
     ("← / →", "Previous / next item in the media viewer"),
     ("? / Ctrl+/", "Keyboard shortcuts (? when not typing)"),
-    ("Ctrl+Shift+L", "Lock ZapFast (with an app lock password)"),
-    ("Ctrl+W", "Close the window (ZapFast remains in the tray)"),
+    ("Ctrl+Shift+L", "Lock WhatsappBro (with an app lock password)"),
+    ("Ctrl+W", "Close the window (WhatsappBro remains in the tray)"),
     ("Ctrl+Q", "Quit"),
 ];
 

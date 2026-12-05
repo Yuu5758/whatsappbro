@@ -2456,7 +2456,7 @@ impl App {
             return false;
         };
         let prev_light = theme::set_mode(ui.ctx(), !dark);
-        let mut open_music = false;
+        let open_music = false;
         let playing = self.playing();
         let buffering = self.buffering;
         let dur_ms = self.audio.status.duration_ms.load(std::sync::atomic::Ordering::Relaxed);
@@ -2908,8 +2908,6 @@ impl eframe::App for App {
         self.mini.tick(ctx, now);
         recognize::tick(self, ctx);
         self.tray_window(ctx, frame);
-        #[cfg(target_os = "macos")]
-        self.sync_macos_menu(ctx);
         self.window_hidden = self.hidden_to_tray || ctx.input(|i| i.viewport().minimized == Some(true));
         if let Some((slot, result)) = self.discord_artwork.take_import() {
             match result {

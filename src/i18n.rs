@@ -5,10 +5,38 @@
 //! English is both the source language and the fallback for any untranslated
 //! message. Only languages with a catalog are offered.
 
-pub use fastframe_i18n::{gettext, ngettext, pgettext};
+use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
+
+fn rebrand(s: Cow<'static, str>) -> Cow<'static, str> {
+    if s.contains("ZapFast") || s.contains("zapfast") {
+        Cow::Owned(
+            s.replace("ZapFast", "WhatsappBro")
+                .replace("zapfast", "whatsappbro"),
+        )
+    } else {
+        s
+    }
+}
+
+pub fn gettext(locale: Locale, msgid: &'static str) -> Cow<'static, str> {
+    rebrand(fastframe_i18n::gettext(locale, msgid))
+}
+
+pub fn ngettext(
+    locale: Locale,
+    singular: &'static str,
+    plural: &'static str,
+    count: u32,
+) -> Cow<'static, str> {
+    rebrand(fastframe_i18n::ngettext(locale, singular, plural, count))
+}
+
+pub fn pgettext(locale: Locale, context: &'static str, msgid: &'static str) -> Cow<'static, str> {
+    rebrand(fastframe_i18n::pgettext(locale, context, msgid))
+}
 
 /// The interface languages ZapFast knows about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

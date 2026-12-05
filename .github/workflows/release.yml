@@ -163,8 +163,8 @@ jobs:
           done
           iconutil -c icns "$iconset" -o "$app/Contents/Resources/whatsappbro.icns"
 
-          cp assets/sounds/receive.wav "$app/Contents/Resources/zapfast-receive.wav"
-          cp assets/sounds/alert.wav "$app/Contents/Resources/zapfast-alert.wav"
+          cp assets/sounds/receive.wav "$app/Contents/Resources/whatsappbro-receive.wav"
+          cp assets/sounds/alert.wav "$app/Contents/Resources/whatsappbro-alert.wav"
           cp README.md dist/macos-input/
 
           codesign --force --entitlements packaging/macos/entitlements.plist --sign - "$app"
