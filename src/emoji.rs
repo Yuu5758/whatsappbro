@@ -8,7 +8,7 @@
 //! its picture is painted over it. New pictures are drawn on a worker
 //! thread, so a picker full of unseen emoji never stalls a frame; tests and
 //! demo builds draw them inside the frame so every screenshot shows them.
-//! These wrappers install ZapFast's choice before the first use.
+//! These wrappers install WhatsappBro's choice before the first use.
 
 use egui::text::LayoutJob;
 use egui::{Pos2, Rect, TextFormat};
@@ -23,7 +23,7 @@ const BUNDLED: &[u8] = include_bytes!("../assets/fonts/NotoColorEmoji.ttf");
 /// the font draws every emoji up to it.
 const BUNDLED_VERSION: emojis::EmojiVersion = emojis::EmojiVersion::new(18, 0);
 
-/// Whether ZapFast offers this emoji in its pickers and completions. The
+/// Whether WhatsappBro offers this emoji in its pickers and completions. The
 /// bundled font is asked last on every platform, so an emoji it draws has a
 /// picture everywhere; one the `emojis` list knows before the font does
 /// would show as an empty box, so it is left out.
@@ -31,12 +31,12 @@ pub fn offered(emoji: &emojis::Emoji) -> bool {
     emoji.emoji_version() <= BUNDLED_VERSION
 }
 
-/// Every emoji ZapFast offers, in the `emojis` list's order.
+/// Every emoji WhatsappBro offers, in the `emojis` list's order.
 pub fn catalogue() -> impl Iterator<Item = &'static emojis::Emoji> + Clone {
     emojis::iter().filter(|emoji| offered(emoji))
 }
 
-/// The emoji `text` names, when ZapFast offers it: what a saved recent or
+/// The emoji `text` names, when WhatsappBro offers it: what a saved recent or
 /// frequent emoji is checked against before a picker shows it.
 pub fn lookup(text: &str) -> Option<&'static emojis::Emoji> {
     emojis::get(text).filter(|emoji| offered(emoji))

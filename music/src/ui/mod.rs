@@ -910,6 +910,7 @@ pub struct App {
 
     // now playing
     np_open: bool,
+    np_anim_visible: bool,
     np_tab: NpTab,
     /// Settings › Appearance: the backdrop now playing uses, when it isn't the theme's
     /// own (`None`), without editing a theme.
@@ -1521,6 +1522,7 @@ impl App {
             forgetting: None,
             wheel: wheel::Glide::default(),
             np_open: false,
+            np_anim_visible: false,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             np_bg: get("np_bg").and_then(|v| crate::preset::BgMode::from_name(&v)),
             // The bar is the default; the dial is a choice.
@@ -2195,8 +2197,54 @@ impl App {
         self.playing() || self.buffering
     }
 
+    pub(crate) fn sync_host_theme(&mut self, dark: bool) {
+        let target = if dark {
+            theme::Appearance::Dark
+        } else {
+            theme::Appearance::Light
+        };
+        if self.appearance != target {
+            self.appearance = target;
+        }
+    }
+
     pub(crate) fn embedded_save(&mut self, storage: &mut dyn eframe::Storage) {
         <Self as eframe::App>::save(self, storage);
+    }
+
+    /// Release OpenGL resources before the window's GL context is destroyed on hide/close.
+    pub(crate) fn destroy_gl(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let (Some(gl), Some(bg)) = (gl, self.bg.take()) {
+            bg.destroy(gl);
+        } else {
+            self.bg = None;
+        }
+        self.motion_views.clear();
+        self.video_frame = None;
+        self.glow = None;
+        self.signature_tex.clear();
+        self.lyric_view.release_context_textures();
+        self.mini.release_context_textures();
+        self.chrome_applied = None;
+    }
+
+    /// Rebind Music's UI to a freshly created window/egui/GL context after tray reopen.
+    pub(crate) fn rebind_context(&mut self, ctx: &egui::Context, gl: Option<&eframe::glow::Context>) {
+        self.bg = gl.and_then(|g| Background::new(g).map_err(|e| log::warn!("music shader: {e:#}")).ok());
+        self.motion_views.clear();
+        self.video_frame = None;
+        self.glow = None;
+        self.signature_tex.clear();
+        self.lyric_view.release_context_textures();
+        self.mini.release_context_textures();
+        ctx.add_bytes_loader(Arc::new(crate::images::HttpImages::new(self.backend.clone())));
+        ctx.add_texture_loader(Arc::new(crate::images::Textures::default()));
+        theme::install_style(ctx);
+        theme::apply_chrome(ctx, self.look());
+        self.chrome_applied = Some(self.look().id.clone());
+        let now = ctx.input(|i| i.time);
+        self.show_cover_colours(now);
+        ctx.request_repaint();
     }
 
     /// Background player tick, called every frame even while Chats or Calls are shown.
@@ -2282,9 +2330,12 @@ impl App {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         let playing = self.playing();
-        let modal_showing = !active_page && self.np_open && self.current().is_some();
+        let np_target = self.np_open && self.current().is_some();
+        let np_anim = theme::anim_bool_timed(ctx, "np-open", np_target, 0.42);
+        self.np_anim_visible = np_target || np_anim > 0.001;
+        let modal_showing = !active_page && self.np_anim_visible;
         if active_page || modal_showing {
-            if self.np_open && playing {
+            if self.np_anim_visible && (playing || !np_target || np_anim < 1.0) {
                 let spinning = !self.reduce_motion && self.look().cover.shape == crate::preset::Shape::Record;
                 let clip = self.animated_covers && self.clip_leads.as_deref() == self.current_id();
                 let wait = if self.disable_blur && !self.lyrics_full_rate && !spinning && !clip {
@@ -2422,20 +2473,20 @@ impl App {
             }
         });
 
-        if np > 0.001 {
-            let pages = theme::set_mode(&ctx, false);
-            nowplaying::overlay(self, &ctx, now);
-            theme::set_mode(&ctx, pages);
+        // When Now Playing is visible, `embedded_modal` draws it (plus dialogs/toasts)
+        // on top of the full window (`Order::Foreground`) so the underlying Music/Chat layout
+        // stays completely still without widening or shifting.
+        if !self.has_modal_open() {
+            self.draw_dialog(&ctx);
+            palette::show(self, &ctx);
+            notes::card(self, &ctx);
+            notes::dialog(self, &ctx);
+            if let Some(url) = self.share_pending.take() {
+                ctx.copy_text(url);
+            }
+            shell::suggestions(self, &ctx);
+            shell::toast(self, &ctx, now);
         }
-        self.draw_dialog(&ctx);
-        palette::show(self, &ctx);
-        notes::card(self, &ctx);
-        notes::dialog(self, &ctx);
-        if let Some(url) = self.share_pending.take() {
-            ctx.copy_text(url);
-        }
-        shell::suggestions(self, &ctx);
-        shell::toast(self, &ctx, now);
 
         ctx.set_global_style(prev_style);
     }
@@ -2720,9 +2771,9 @@ impl App {
         open_music
     }
 
-    /// True while the Now Playing overlay modal is open on top of non-Music tabs.
+    /// True while the Now Playing overlay modal is open or animating on screen.
     pub(crate) fn has_modal_open(&self) -> bool {
-        self.np_open && self.current().is_some()
+        self.np_anim_visible || (self.np_open && self.current().is_some())
     }
 
     /// Renders the Now Playing / Lyrics modal directly over the active window (`rect`)

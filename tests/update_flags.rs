@@ -1,7 +1,7 @@
 //! The update flags reach fastframe-update before anything else in `main`.
 //!
 //! The previous release's helper runs the installed executable as
-//! `zapfast --apply-update <job>` and relaunches the new one with
+//! `whatsappbro --apply-update <job>` and relaunches the new one with
 //! `--update-receipt <job>` or `--update-error <message>`. Those must be
 //! handled before the command line is parsed, before the single-instance
 //! lock, and before any directory, log or setting is touched.
@@ -12,7 +12,7 @@ use std::process::{Command, Output};
 /// Runs the built executable with every per-user location inside `home`.
 fn whatsappbro(home: &Path, arguments: &[&str]) -> Output {
     let exe = option_env!("CARGO_BIN_EXE_whatsappbro")
-        .or(option_env!("CARGO_BIN_EXE_zapfast"))
+        .or(option_env!("CARGO_BIN_EXE_whatsappbro"))
         .expect("a built desktop executable");
     let mut command = Command::new(exe);
     command.args(arguments).env_remove("RUST_LOG");

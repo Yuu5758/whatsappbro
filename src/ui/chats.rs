@@ -368,7 +368,7 @@ enum HeaderButton {
 const HEADER_ICON: f32 = 18.0;
 
 /// What the list header's first row needs beside the caption buttons
-/// ZapFast draws: the title and its buttons.
+/// WhatsappBro draws: the title and its buttons.
 const LIST_HEADER_MIN_CONTENT: f32 = 230.0;
 
 /// The buttons on the right of the chat list header, rightmost first, as
@@ -2811,7 +2811,7 @@ mod tests {
     #[test]
     fn alt_navigation_scrolls_the_destination_chat_into_view() {
         let root = std::env::temp_dir().join(format!(
-            "zapfast-chat-list-{}-{:?}",
+            "whatsappbro-chat-list-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));

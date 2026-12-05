@@ -229,9 +229,7 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     if let Some(region) = info_overlay {
         info::show_overlay(app, ui.ctx(), region);
     }
-    if app.page != Page::Music {
-        app.show_music_modal(ui.ctx(), modal_rect);
-    }
+    app.show_music_modal(ui.ctx(), modal_rect);
 }
 
 /// What a narrow window shows: the chat list, or what was opened from it.
@@ -583,7 +581,7 @@ fn drop_target(app: &mut App, ctx: &egui::Context) {
 }
 
 /// Connection and history-sync banner.
-/// What the banner needs beside the caption buttons ZapFast draws: its line
+/// What the banner needs beside the caption buttons WhatsappBro draws: its line
 /// and a button.
 const BANNER_MIN_CONTENT: f32 = 320.0;
 
@@ -616,7 +614,7 @@ fn banner_content(app: &App) -> Option<BannerContent> {
             let update = update.as_ref().expect("checked above");
             BannerContent {
                 icon: Icon::Info,
-                text: crate::i18n::gettext(app.locale, "ZapFast {version} is available")
+                text: crate::i18n::gettext(app.locale, "WhatsappBro {version} is available")
                     .replace("{version}", &update.version),
                 color: palette.accent,
                 retry: false,
@@ -723,7 +721,7 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             // Over a page with no header (Settings, or no chat open) the
             // banner takes the top-right corner from the caption buttons
-            // ZapFast draws, beside them or under them.
+            // WhatsappBro draws, beside them or under them.
             draw_banner_row(app, ui, content, true);
         });
 }
@@ -883,7 +881,7 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
 
 /// Draggable space across the top of the linking and lock screens, which
 /// have no header: for the macOS traffic lights, or for the caption buttons
-/// ZapFast draws.
+/// WhatsappBro draws.
 fn titlebar_strip(app: &App, ui: &mut egui::Ui) {
     let linked = app.is_linked() && !app.app_lock.is_locked();
     if linked {
@@ -983,7 +981,7 @@ pub fn titlebar_drag(ui: &mut egui::Ui, rect: egui::Rect) {
     fastframe_titlebar::drag(ui, rect);
 }
 
-/// Makes `rect` drag the window while ZapFast draws the title bar, for the
+/// Makes `rect` drag the window while WhatsappBro draws the title bar, for the
 /// places macOS leaves to its own title bar strip: the pages, the panels at
 /// the right, and the screens over the window. Call it before the widgets
 /// inside `rect`, so they keep their clicks.
@@ -993,7 +991,7 @@ pub(crate) fn caption_drag(ui: &mut egui::Ui, rect: egui::Rect) {
     }
 }
 
-/// Where a header's own widgets go beside the caption buttons ZapFast draws
+/// Where a header's own widgets go beside the caption buttons WhatsappBro draws
 /// (see [`caption_room`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct CaptionRoom {
@@ -1007,7 +1005,7 @@ pub(crate) struct CaptionRoom {
 }
 
 /// The room a header laid out in `rect` leaves for the caption buttons
-/// ZapFast draws over the window's top corners. Only a header that reaches
+/// WhatsappBro draws over the window's top corners. Only a header that reaches
 /// a corner shares it: the buttons' room at that end, less what already
 /// separates the header from the window's edge. A header whose own widgets
 /// need `min_content` beside the buttons and do not get it goes under them
@@ -1045,7 +1043,7 @@ pub(crate) fn caption_room(ctx: &egui::Context, rect: egui::Rect, min_content: f
     }
 }
 
-/// The caption buttons ZapFast draws, over the window's top corners and
+/// The caption buttons WhatsappBro draws, over the window's top corners and
 /// above everything else in it, and the resizable edges, while the custom
 /// title bar is on (Windows and Linux).
 fn window_chrome(app: &App, ui: &mut egui::Ui) {

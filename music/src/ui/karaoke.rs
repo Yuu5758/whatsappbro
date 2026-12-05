@@ -969,6 +969,13 @@ impl View {
         *self = Self { glow: std::mem::take(&mut self.glow), ..Default::default() };
     }
 
+    /// Drop GPU textures and glyph atlas references tied to the previous egui context.
+    pub fn release_context_textures(&mut self) {
+        self.glow = Glow::default();
+        self.atlas_probe = None;
+        self.shown_pass = 0;
+    }
+
     /// Called every frame: once the view isn't drawn (another tab or page), its glows,
     /// blurred lines and atlas copy go; they're rebuilt as it comes back.
     pub fn release_hidden(&mut self, pass: u64) {

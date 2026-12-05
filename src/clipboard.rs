@@ -10,7 +10,7 @@
 //!
 //! So when the window goes away this hands the text to a clipboard source of
 //! its own, which wl-clipboard-rs serves on a thread of its own. The text
-//! stays pasteable while ZapFast runs without a window, and no client waits on
+//! stays pasteable while WhatsappBro runs without a window, and no client waits on
 //! a client that stopped running its loop. The source ends when another app
 //! takes the selection, and with the process.
 

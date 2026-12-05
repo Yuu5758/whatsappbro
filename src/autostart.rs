@@ -1,4 +1,4 @@
-//! Starting ZapFast in the tray when the person logs in, through
+//! Starting WhatsappBro in the tray when the person logs in, through
 //! fastframe-autostart.
 //!
 //! The platform's own login-item record is the only state: Settings reads it
@@ -31,12 +31,10 @@ pub struct LoginItem {
 }
 
 impl LoginItem {
-    /// Reads the login item, after moving an older macOS registration over.
+    /// Reads the login item state.
     pub fn read(&mut self, wake: impl Fn() + Send + 'static) {
         self.spawn(
             move || {
-                #[cfg(target_os = "macos")]
-                move_launch_agent();
                 Outcome {
                     state: Ok(autostart().state()),
                     changed: false,
@@ -46,7 +44,7 @@ impl LoginItem {
         );
     }
 
-    /// Starts ZapFast in the tray at login, or not at all.
+    /// Starts WhatsappBro in the tray at login, or not at all.
     pub fn set(&mut self, enabled: bool, wake: impl Fn() + Send + 'static) {
         self.spawn(
             move || Outcome {
@@ -103,34 +101,12 @@ pub fn switch(state: State) -> Option<bool> {
     }
 }
 
-/// ZapFast 0.19 and earlier wrote their own LaunchAgent. Registers the bundled
-/// agent in its place and deletes the old file, once; a copy that cannot
-/// register (one run outside its bundle) leaves the file as it is.
-#[cfg(target_os = "macos")]
-fn move_launch_agent() {
-    let Some(home) = std::env::var_os("HOME") else {
-        return;
-    };
-    let old = std::path::Path::new(&home).join("Library/LaunchAgents/me.paolino.zapfast.plist");
-    if !old.is_file() {
-        return;
-    }
-    match autostart().set(Some(Start::Hidden)) {
-        Ok(_) => {
-            if let Err(error) = std::fs::remove_file(&old) {
-                log::warn!("could not remove the old login item: {error}");
-            }
-        }
-        Err(error) => log::info!("the old login item stays: {error}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_switch_shows_only_where_zapfast_can_start_at_login() {
+    fn the_switch_shows_only_where_whatsappbro_can_start_at_login() {
         assert_eq!(switch(State::Unsupported), None);
         assert_eq!(switch(State::Off), Some(false));
         assert_eq!(switch(State::On(Start::Hidden)), Some(true));

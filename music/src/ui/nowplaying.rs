@@ -42,7 +42,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     let video_only = app.fullscreen && app.video_full;
     let video_only = video_only.then(|| app.shown_video().cloned()).flatten();
     egui::Area::new(egui::Id::new("now-playing"))
-        .order(egui::Order::Middle)
+        .order(egui::Order::Foreground)
         .fixed_pos(rect.min)
         .show(ctx, |ui| {
             // Swallow input so the page underneath doesn't react.

@@ -24,7 +24,7 @@ struct MenuInput(Arc<Mutex<Vec<egui::Event>>>);
 
 impl egui::plugin::Plugin for MenuInput {
     fn debug_name(&self) -> &'static str {
-        "zapfast-macos-menu"
+        "whatsappbro-macos-menu"
     }
 
     fn input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
@@ -231,7 +231,7 @@ fn action(id: &str) -> Option<Action> {
         "zoom-out" => Action::ZoomBy(-0.1),
         "zoom-reset" => Action::ResetZoom,
         "shortcuts" => Action::ShowDialog(Dialog::Shortcuts),
-        "help" => Action::OpenUrl("https://zapfast.rocks/using-zapfast/".into()),
+        "help" => Action::OpenUrl("https://github.com/Yuu5758/whatsappbro".into()),
         "show-window" => Action::ShowWindow,
         _ => return None,
     })

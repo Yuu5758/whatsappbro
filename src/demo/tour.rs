@@ -36,12 +36,12 @@ pub enum Script {
     /// The 41-second launch tour: search, replies, GIFs, stickers, themes.
     #[default]
     Launch,
-    /// What ZapFast 0.16 added, about 90 seconds.
+    /// What WhatsappBro 0.16 added, about 90 seconds.
     WhatsNew,
     /// A one-to-one video call, a voice call answered, and a group's video
     /// call, about 40 seconds.
     Calls,
-    /// What ZapFast 0.21 added, about 45 seconds.
+    /// What WhatsappBro 0.21 added, about 45 seconds.
     WhatsNew21,
 }
 
@@ -117,7 +117,7 @@ pub fn prepare(app: &mut App) {
         .get_mut(super::SAMPLES[0].id)
         .and_then(|chat| chat.message_mut("ada-link"))
     {
-        row.content = Content::text("The desktop app is ready! https://zapfast.rocks");
+        row.content = Content::text("The desktop app is ready! https://github.com/Yuu5758/whatsappbro");
         row.thumbnail = None;
         let summary = row.summary();
         if let Some(last) = app.chats.first_mut().and_then(|chat| chat.last.as_mut()) {
@@ -130,9 +130,9 @@ pub fn prepare(app: &mut App) {
 /// local stickers and GIFs in place of downloads.
 fn common_setup(app: &mut App) {
     assert!(app.backend.is_offline(), "a tour requires an offline app");
-    // `ZAPFAST_DEMO_FONT=inter` draws the tour in the bundled Inter, the same
+    // `WHATSAPPBRO_DEMO_FONT=inter` draws the tour in the bundled Inter, the same
     // on every machine, instead of the platform's font.
-    if std::env::var("ZAPFAST_DEMO_FONT").is_ok_and(|font| font.eq_ignore_ascii_case("inter")) {
+    if std::env::var("WHATSAPPBRO_DEMO_FONT").is_ok_and(|font| font.eq_ignore_ascii_case("inter")) {
         app.settings.font = crate::settings::FontChoice::Inter;
     }
     app.settings.theme = ThemeChoice::Dark;

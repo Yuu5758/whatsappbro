@@ -25,7 +25,7 @@ pub const DESKTOP_THEMES: fastframe_theme::DesktopThemes = fastframe_theme::Desk
     presets: true,
 };
 
-/// The shared palettes, as ZapFast reads them.
+/// The shared palettes, as WhatsappBro reads them.
 pub fn presets() -> impl Iterator<Item = CustomTheme> {
     fastframe_theme::presets::themes::<Palette>()
 }
@@ -553,7 +553,7 @@ impl fastframe_theme::Palette for Palette {
     }
 
     /// Spotifast palettes share the sixteen interface colours. Derive the
-    /// chat-only colours when importing one, while keeping explicit ZapFast
+    /// chat-only colours when importing one, while keeping explicit WhatsappBro
     /// overrides.
     fn derive(&mut self, given: &std::collections::BTreeSet<&str>) {
         if given.contains("window") && !given.contains("chat") {
@@ -697,7 +697,7 @@ pub fn tabular(weight: fastframe_fonts::Weight, size: f32) -> egui::FontId {
 }
 
 fn tabular_family(weight: fastframe_fonts::Weight) -> egui::FontFamily {
-    egui::FontFamily::Name(format!("zapfast-tabular-{}", weight.name()).into())
+    egui::FontFamily::Name(format!("whatsappbro-tabular-{}", weight.name()).into())
 }
 
 /// Installs fonts, icons, and base style.
@@ -863,7 +863,7 @@ fn install_fonts(ctx: &egui::Context) {
 fn add_tabular(fonts: &mut egui::FontDefinitions) {
     use fastframe_fonts::Weight;
     for weight in Weight::ALL {
-        let name = format!("zapfast-tabular-{}", weight.name());
+        let name = format!("whatsappbro-tabular-{}", weight.name());
         let mut data = egui::FontData::from_static(fastframe_fonts::INTER);
         data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", weight.value())]);
         fonts
@@ -933,9 +933,9 @@ pub fn apply_text_rendering_change(ctx: &egui::Context) -> bool {
 
 fastframe_icons::icons! {
     /// Every icon the interface draws. Icons Spotifast ships too come from
-    /// fastframe-icons (`lucide`); the rest are ZapFast's own files.
+    /// fastframe-icons (`lucide`); the rest are WhatsappBro's own files.
     pub enum Icon {
-        prefix: "zapfast-icon-",
+        prefix: "whatsappbro-icon-",
         directory: "../assets/icons/",
         Archive => "archive",
         ArrowDown => "arrow-down",
@@ -1136,18 +1136,18 @@ pub fn circle_button(
 }
 
 /// Draws the app's mark as it ships: the lit disc and the ink bubble of
-/// `packaging/icons/zapfast.svg`, rendered once per pixel size.
+/// `packaging/icons/whatsappbro.svg`, rendered once per pixel size.
 pub fn mark(ui: &egui::Ui, center: egui::Pos2, diameter: f32) {
     let ctx = ui.ctx();
     let pixels = (diameter * ctx.pixels_per_point()).round().max(1.0) as usize;
-    let id = egui::Id::new(("zapfast-mark", pixels));
+    let id = egui::Id::new(("whatsappbro-mark", pixels));
     let texture = match ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)) {
         Some(texture) => texture,
         None => {
             let rgba = crate::util::app_icon_rgba(pixels);
             let image = egui::ColorImage::from_rgba_unmultiplied([pixels, pixels], &rgba);
             let texture = ctx.load_texture(
-                format!("zapfast-mark-{pixels}"),
+                format!("whatsappbro-mark-{pixels}"),
                 image,
                 egui::TextureOptions::LINEAR,
             );
@@ -1586,7 +1586,7 @@ pub fn preview_macos(ctx: &egui::Context) {
 
 /// Horizontal clearance for the window's buttons at the left of its top
 /// edge: the traffic lights on macOS, which do not scale with UI zoom, or the
-/// caption buttons ZapFast draws where the desktop puts them on the left.
+/// caption buttons WhatsappBro draws where the desktop puts them on the left.
 pub fn traffic_light_inset(ctx: &egui::Context) -> f32 {
     if cfg!(target_os = "macos") {
         fastframe_titlebar::footprint(ctx, TOP_BAR_HEIGHT).left
@@ -1599,7 +1599,7 @@ pub fn traffic_light_inset(ctx: &egui::Context) -> f32 {
     }
 }
 
-/// Whether ZapFast draws the window's title bar itself: on Windows and
+/// Whether WhatsappBro draws the window's title bar itself: on Windows and
 /// Linux when Settings > Appearance > Custom title bar is on
 /// (fastframe-titlebar), or in a layout test's preview of it.
 pub fn drawn_titlebar(ctx: &egui::Context) -> bool {
@@ -1615,13 +1615,13 @@ pub fn drawn_titlebar(ctx: &egui::Context) -> bool {
 }
 
 /// Whether the headers run to the window's top edge and share it with the
-/// window's buttons: macOS's hidden title bar, or the one ZapFast draws.
+/// window's buttons: macOS's hidden title bar, or the one WhatsappBro draws.
 /// Status banners then go under the open chat's header, not across the top.
 pub fn chrome_in_headers(ctx: &egui::Context) -> bool {
     macos_chrome(ctx) || drawn_titlebar(ctx)
 }
 
-/// The room the caption buttons ZapFast draws take at each end of the top
+/// The room the caption buttons WhatsappBro draws take at each end of the top
 /// edge, beside a header [`TOP_BAR_HEIGHT`] tall. Zero on macOS (the traffic
 /// lights are [`traffic_light_inset`]), under the desktop's own title bar,
 /// and in full screen.
@@ -1680,7 +1680,7 @@ mod tests {
         add_tabular(&mut fonts);
         for weight in Weight::ALL {
             let family = &fonts.families[&tabular_family(weight)];
-            assert_eq!(family[0], format!("zapfast-tabular-{}", weight.name()));
+            assert_eq!(family[0], format!("whatsappbro-tabular-{}", weight.name()));
             assert_eq!(family[1..], fonts.families[&weight.family()][..]);
         }
         let ctx = egui::Context::default();
@@ -2007,7 +2007,7 @@ mod tests {
         assert!(ratio >= 4.5, "hover contrast is only {ratio:.2}:1");
     }
 
-    /// Every colour ZapFast has can be set by name, including the chat
+    /// Every colour WhatsappBro has can be set by name, including the chat
     /// colours Spotifast's palettes lack; explicit ones win over derived ones.
     #[test]
     fn palette_files_set_every_colour_and_keep_explicit_chat_colours() {
@@ -2056,7 +2056,7 @@ mod tests {
         );
     }
 
-    /// ZapFast's Omarchy template adds the chat colours to the base ones and
+    /// WhatsappBro's Omarchy template adds the chat colours to the base ones and
     /// renders as Omarchy's own renderer does.
     #[test]
     fn the_omarchy_template_renders_like_omarchy_in_light_and_dark_themes() {

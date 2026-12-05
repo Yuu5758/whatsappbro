@@ -6,6 +6,7 @@
 
 use crate::settings::NotificationSound;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -314,7 +315,7 @@ impl Notifications {
 const RECEIVE: &[u8] = include_bytes!("../assets/sounds/receive.wav");
 const ALERT: &[u8] = include_bytes!("../assets/sounds/alert.wav");
 
-/// Whether the notification itself plays the sound, instead of ZapFast. On
+/// Whether the notification itself plays the sound, instead of WhatsappBro. On
 /// macOS a sound the notification plays is silenced along with the banner by
 /// Do Not Disturb, Focus, and the app's notification settings, so Pidgin's
 /// sounds go with it when the application bundle carries them.
@@ -433,12 +434,86 @@ fn notification_app_id() -> &'static str {
     if cfg!(target_os = "macos") {
         MACOS_BUNDLE_ID
     } else {
-        "me.paolino.zapfast"
+        "me.paolino.whatsappbro"
     }
 }
 
+fn notification_client() -> Option<&'static fastframe_notifications::Client> {
+    use fastframe_notifications::{App, Client};
+    static CLIENT: std::sync::OnceLock<Result<Client, fastframe_notifications::Error>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::new(
+                App::new(notification_app_id(), "WhatsappBro")
+                    .desktop_entry("whatsappbro")
+                    .icon("whatsappbro")
+                    // WhatsappBro's green behind the logo on Windows toasts.
+                    .logo(
+                        include_bytes!("../packaging/macos/icon-1024.png"),
+                        [0x21, 0xc0, 0x63],
+                    ),
+            )
+        })
+        .as_ref()
+        .ok()
+}
+
+/// Announces an available WhatsappBro update through the OS notification center.
+pub fn show_update(
+    title: String,
+    body: String,
+    sound: NotificationSound,
+    clicked: Arc<AtomicBool>,
+    wake: impl Fn() + Send + 'static,
+) {
+    if cfg!(test) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("update-notification".into())
+        .spawn(move || {
+            use fastframe_notifications::{Event, Notification};
+            let Some(client) = notification_client() else {
+                return;
+            };
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async {
+                if client.request_permission().await.is_err() {
+                    return;
+                }
+                let notification = Notification::new(&title)
+                    .body(&body)
+                    .sound(native_sound(&sound))
+                    .action("default", "Open");
+                let (events, mut responses) = tokio::sync::mpsc::unbounded_channel();
+                let Ok(_handle) = client.show_with(notification, move |event| {
+                    let _ = events.send(event);
+                }) else {
+                    return;
+                };
+                while let Some(event) = responses.recv().await {
+                    match event {
+                        Event::Activated => {
+                            clicked.store(true, Ordering::Release);
+                            wake();
+                            return;
+                        }
+                        Event::Shown | Event::Failed(_) => return,
+                        _ => {}
+                    }
+                }
+            });
+        });
+}
+
 /// Fastframe owns the platform adapters and one bounded native worker. This
-/// thread only keeps ZapFast's account-scoped cancellation and click routing.
+/// thread only keeps WhatsappBro's account-scoped cancellation and click routing.
 #[expect(clippy::too_many_arguments)]
 fn deliver(
     title: &str,
@@ -451,29 +526,13 @@ fn deliver(
     mut cancelled: tokio::sync::oneshot::Receiver<Stop>,
     failed: impl FnOnce(),
 ) {
-    use fastframe_notifications::{App, Client, Event, Notification};
-    static CLIENT: std::sync::OnceLock<Result<Client, fastframe_notifications::Error>> =
-        std::sync::OnceLock::new();
+    use fastframe_notifications::{Event, Notification};
     let Some(may_wait) = before_showing(&mut cancelled) else {
         return;
     };
-    let client = match CLIENT.get_or_init(|| {
-        Client::new(
-            App::new(notification_app_id(), "WhatsappBro")
-                .desktop_entry("whatsappbro")
-                .icon("whatsappbro")
-                // WhatsappBro's green behind the logo on Windows toasts.
-                .logo(
-                    include_bytes!("../packaging/macos/icon-1024.png"),
-                    [0x21, 0xc0, 0x63],
-                ),
-        )
-    }) {
-        Ok(client) => client,
-        Err(_) => {
-            failed();
-            return;
-        }
+    let Some(client) = notification_client() else {
+        failed();
+        return;
     };
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -634,7 +693,7 @@ mod tests {
             .collect();
         assert_eq!(shortcuts.len(), 2);
         for shortcut in shortcuts {
-            assert!(shortcut.contains("AppUserModelID: \"me.paolino.zapfast\""));
+            assert!(shortcut.contains("AppUserModelID: \"me.paolino.whatsappbro\""));
         }
     }
 

@@ -1192,7 +1192,7 @@ mod tests {
             .add_frame(&square(40, 40, [0, 255, 0, 255]), 100)
             .expect("frame");
         let webp = encoder.finalize(200).expect("finalizes");
-        let dir = std::env::temp_dir().join(format!("zapfast-ghost-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("whatsappbro-ghost-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("moving.webp");
         std::fs::write(&path, &webp).expect("writes");
@@ -1209,7 +1209,7 @@ mod tests {
     #[test]
     fn animated_webp_decodes_into_frames() {
         // Two frames 100 ms apart.
-        let dir = std::env::temp_dir().join(format!("zapfast-anim-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("whatsappbro-anim-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("two.gif");
         {
@@ -1239,7 +1239,7 @@ mod tests {
         if !can_play_video() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("zapfast-mp4-vfr-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("whatsappbro-mp4-vfr-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("variable.mp4");
         let made = Command::new("ffmpeg")
@@ -1287,7 +1287,7 @@ mod tests {
 
     #[test]
     fn a_still_webp_is_not_an_animation() {
-        let dir = std::env::temp_dir().join(format!("zapfast-still-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("whatsappbro-still-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("still.webp");
         image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255]))
@@ -1300,7 +1300,7 @@ mod tests {
     #[test]
     fn a_webp_announcing_an_animation_shows_its_only_frame() {
         // Some sticker makers wrap one still frame in the animation container.
-        let dir = std::env::temp_dir().join(format!("zapfast-one-frame-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("whatsappbro-one-frame-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let still = dir.join("still.webp");
         image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255]))
@@ -1979,7 +1979,7 @@ mod tests {
         // screen, which decoded again and evicted another: tiles flickered
         // between the sticker and its placeholder for as long as the picker
         // stayed open (#165).
-        let dir = std::env::temp_dir().join(format!("zapfast-budget-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("whatsappbro-budget-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let per_file = 80;
         let paths: Vec<_> = (0..MAX_RESIDENT_FRAMES / per_file as usize + 2)
@@ -2009,7 +2009,7 @@ mod tests {
 
     #[test]
     fn a_poster_plays_every_frame_without_a_placeholder_in_between() {
-        let dir = std::env::temp_dir().join(format!("zapfast-poster-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("whatsappbro-poster-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let paths = vec![animated_webp(&dir, "hover.webp", 3)];
         let ctx = egui::Context::default();
@@ -2143,12 +2143,12 @@ mod tests {
 mod probe {
     use super::*;
 
-    /// Decodes the file in `ZAPFAST_MP4_PROBE`:
-    /// `ZAPFAST_MP4_PROBE=some.mp4 cargo test --all-features probe -- --ignored --nocapture`.
+    /// Decodes the file in `WHATSAPPBRO_MP4_PROBE`:
+    /// `WHATSAPPBRO_MP4_PROBE=some.mp4 cargo test --all-features probe -- --ignored --nocapture`.
     #[test]
     #[ignore = "needs a file to look at"]
     fn decodes_the_file_named_by_the_environment() {
-        let Some(path) = std::env::var_os("ZAPFAST_MP4_PROBE") else {
+        let Some(path) = std::env::var_os("WHATSAPPBRO_MP4_PROBE") else {
             return;
         };
         let started = Instant::now();

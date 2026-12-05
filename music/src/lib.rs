@@ -206,6 +206,7 @@ pub struct NowPlayingBarInfo {
 pub struct MusicHost {
     app: ui::App,
     storage: MusicStorage,
+    wake_ctx: Arc<std::sync::Mutex<egui::Context>>,
 }
 
 impl MusicHost {
@@ -219,9 +220,12 @@ impl MusicHost {
         proxy::init(&data_dir);
         let storage = MusicStorage::load(&data_dir);
 
-        let wake_ctx = ctx.clone();
+        let wake_ctx = Arc::new(std::sync::Mutex::new(ctx.clone()));
+        let wake_ref = wake_ctx.clone();
         let wake = move || {
-            wake_ctx.request_repaint();
+            if let Ok(c) = wake_ref.lock() {
+                c.request_repaint();
+            }
         };
 
         let volume = storage
@@ -258,7 +262,25 @@ impl MusicHost {
             Some(&storage),
         );
 
-        Ok(Self { app, storage })
+        Ok(Self { app, storage, wake_ctx })
+    }
+
+    /// Rebind loaders, wake context, fonts, and shader resources after hiding to tray and reopening.
+    pub fn rebind_context(&mut self, ctx: &egui::Context, gl: Option<&eframe::glow::Context>) {
+        if let Ok(mut guard) = self.wake_ctx.lock() {
+            *guard = ctx.clone();
+        }
+        self.app.rebind_context(ctx, gl);
+    }
+
+    /// Destroy OpenGL resources before the window's GL context tears down on hide/exit.
+    pub fn destroy_gl(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.app.destroy_gl(gl);
+    }
+
+    /// Match embedded Music appearance (dark/light) with the host application theme.
+    pub fn sync_host_theme(&mut self, dark: bool) {
+        self.app.sync_host_theme(dark);
     }
 
     /// Background tick called every frame regardless of whether Music or Chats is visible.

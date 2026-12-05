@@ -556,6 +556,13 @@ pub struct Mini {
 }
 
 impl Mini {
+    /// Drop textures tied to a torn-down egui context before rebinding to a reopened window.
+    pub(super) fn release_context_textures(&mut self) {
+        self.cover_tex = None;
+        self.pill_lyric_view.release_context_textures();
+        self.lyric_view.release_context_textures();
+    }
+
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
         Mini {
             on: false,

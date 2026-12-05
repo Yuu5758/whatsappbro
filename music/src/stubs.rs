@@ -1,7 +1,7 @@
 //! Minimal inert shims for optional/host-owned subsystems excluded from the embedded WhatsappBro Music module.
 
 pub mod appicon {
-    pub const PNG: &[u8] = &[];
+    pub const PNG: &[u8] = include_bytes!("../assets/icon/musicbro.png");
     pub struct Icon;
     pub const fn get(_name: &str) -> Icon { Icon }
     pub fn load(_dir: &std::path::Path) -> &'static str { "official" }
@@ -282,4 +282,17 @@ pub mod update {
     pub fn is_nightly(_v: &str) -> bool { false }
     pub fn newer(_a: &str, _b: &str) -> bool { false }
     pub fn asset_sha256(_v: &serde_json::Value) -> Option<String> { None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::appicon;
+
+    #[test]
+    fn appicon_png_decodes_cleanly_as_compact_square_rgba() {
+        let img = image::load_from_memory(appicon::PNG).expect("embedded musicbro.png decodes").into_rgba8();
+        assert_eq!(img.dimensions(), (128, 128));
+        assert_eq!(img.get_pixel(0, 0).0[3], 0);
+        assert!(appicon::PNG.len() < 16_384);
+    }
 }

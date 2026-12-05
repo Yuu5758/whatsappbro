@@ -1,13 +1,13 @@
 # SOME DESCRIPTIVE TITLE.
-# Copyright (C) YEAR ZapFast contributors
-# This file is distributed under the same license as the ZapFast package.
+# Copyright (C) YEAR WhatsappBro contributors
+# This file is distributed under the same license as the WhatsappBro package.
 # FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
 #
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: ZapFast\n"
-"Report-Msgid-Bugs-To: https://github.com/crmne/zapfast/issues/new?"
+"Project-Id-Version: WhatsappBro\n"
+"Report-Msgid-Bugs-To: https://github.com/Yuu5758/whatsappbro/issues/new?"
 "template=translation.yml\n"
 "POT-Creation-Date: 2026-11-01 20:11+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
@@ -608,7 +608,7 @@ msgid "You left this channel"
 msgstr ""
 
 #: src/ui/conversation.rs:1530
-msgid "Channels are read-only in ZapFast"
+msgid "Channels are read-only in WhatsappBro"
 msgstr ""
 
 #: src/ui/conversation.rs:1553
@@ -1063,12 +1063,12 @@ msgstr ""
 #: src/ui/dialogs.rs:358
 msgid ""
 "Choose a local code to open the Locked tab. It is separate from your phone's "
-"code. This hides chats in ZapFast, it does not add another encryption layer."
+"code. This hides chats in WhatsappBro, it does not add another encryption layer."
 msgstr ""
 
 #: src/ui/dialogs.rs:363
 msgid ""
-"Enter your local ZapFast code. Leaving the Locked tab or closing the window "
+"Enter your local WhatsappBro code. Leaving the Locked tab or closing the window "
 "locks it again."
 msgstr ""
 
@@ -1109,7 +1109,7 @@ msgstr ""
 msgid ""
 "This moves the chat to the Locked tab, hiding it from the normal chat list, "
 "search, unread badges, and notifications. The lock status also syncs to your "
-"phone. Open Locked with a separate local ZapFast code to read it."
+"phone. Open Locked with a separate local WhatsappBro code to read it."
 msgstr ""
 
 #: src/ui/dialogs.rs:489
@@ -1314,9 +1314,9 @@ msgstr ""
 
 #: src/ui/dialogs.rs:1446
 msgid ""
-"ZapFast keeps your unreadable archive as a separate file, creates a new one, "
+"WhatsappBro keeps your unreadable archive as a separate file, creates a new one, "
 "and asks you to link again. Linking again brings back recent history from "
-"your phone. Afterwards, remove the old ZapFast entry under Linked devices on "
+"your phone. Afterwards, remove the old WhatsappBro entry under Linked devices on "
 "your phone."
 msgstr ""
 
@@ -1609,7 +1609,7 @@ msgstr ""
 
 #: src/ui/settings.rs:422
 msgid ""
-"Draw ZapFast's own title bar and window buttons instead of the desktop's."
+"Draw WhatsappBro's own title bar and window buttons instead of the desktop's."
 msgstr ""
 
 #: src/ui/settings.rs:428 src/ui/rail.rs:293
@@ -1740,7 +1740,7 @@ msgstr ""
 
 #: src/ui/settings.rs:615
 msgid ""
-"Could not load your account privacy. Trying again when ZapFast reconnects."
+"Could not load your account privacy. Trying again when WhatsappBro reconnects."
 msgstr ""
 
 #: src/ui/settings.rs:620
@@ -1780,7 +1780,7 @@ msgid "Check for updates"
 msgstr ""
 
 #: src/ui/settings.rs:703
-msgid "Asks GitHub once a day, sending only the ZapFast version."
+msgid "Asks GitHub once a day, sending only the WhatsappBro version."
 msgstr ""
 
 #: src/ui/settings.rs:708
@@ -1790,7 +1790,7 @@ msgstr ""
 #: src/ui/settings.rs:711
 msgid ""
 "You still choose when to restart. Package managers and Flatpak update "
-"ZapFast themselves."
+"WhatsappBro themselves."
 msgstr ""
 
 #: src/ui/settings.rs:724
@@ -1936,7 +1936,7 @@ msgstr ""
 
 #: src/ui/settings.rs:952
 msgid ""
-"Time without using ZapFast, also counted while it is in the tray. "
+"Time without using WhatsappBro, also counted while it is in the tray. "
 "Ctrl+Shift+L locks it at once."
 msgstr ""
 
@@ -2349,14 +2349,14 @@ msgstr ""
 #: src/app/calls.rs:620
 #, rust-format
 msgid ""
-"{caller} is calling {group}. ZapFast can't join group calls yet: answer on "
+"{caller} is calling {group}. WhatsappBro can't join group calls yet: answer on "
 "your phone."
 msgstr ""
 
 #: src/app/calls.rs:628
 #, rust-format
 msgid ""
-"{caller} is calling you and others. ZapFast can't join group calls yet: "
+"{caller} is calling you and others. WhatsappBro can't join group calls yet: "
 "answer on your phone."
 msgstr ""
 
@@ -2497,7 +2497,7 @@ msgid ""
 msgstr ""
 
 #: src/app.rs:4907 src/app.rs:8029
-msgid "ZapFast can't join group calls yet: open the link on your phone."
+msgid "WhatsappBro can't join group calls yet: open the link on your phone."
 msgstr ""
 
 #: src/app.rs:4913
@@ -2533,7 +2533,7 @@ msgid "Could not confirm unarchiving on WhatsApp. Try again"
 msgstr ""
 
 #: src/app.rs:4980
-msgid "WhatsApp updated this chat, but ZapFast could not save the change"
+msgid "WhatsApp updated this chat, but WhatsappBro could not save the change"
 msgstr ""
 
 #: src/app.rs:5068
@@ -2545,7 +2545,7 @@ msgid "Unblock this contact to send messages."
 msgstr ""
 
 #: src/app.rs:5740
-msgid "Not sent: ZapFast is not connected to WhatsApp."
+msgid "Not sent: WhatsappBro is not connected to WhatsApp."
 msgstr ""
 
 #: src/app.rs:5744
@@ -2572,7 +2572,7 @@ msgstr ""
 
 #: src/app.rs:9279 src/ui/labels.rs:257
 #, rust-format
-msgid "You have {limit} labels, the most ZapFast keeps."
+msgid "You have {limit} labels, the most WhatsappBro keeps."
 msgstr ""
 
 #: src/app.rs:9446
@@ -3044,7 +3044,7 @@ msgid "Play motion photo"
 msgstr ""
 
 #: src/ui/image_preview.rs:738
-msgid "This image could not be displayed in ZapFast."
+msgid "This image could not be displayed in WhatsappBro."
 msgstr ""
 
 #: src/ui/image_preview.rs:741
@@ -3056,7 +3056,7 @@ msgid "Play or pause the video"
 msgstr ""
 
 #: src/ui/lock.rs:17
-msgid "ZapFast is locked"
+msgid "WhatsappBro is locked"
 msgstr ""
 
 #: src/ui/lock.rs:23
@@ -3438,7 +3438,7 @@ msgstr ""
 
 #: src/ui/mod.rs:579
 #, rust-format
-msgid "ZapFast {version} is available"
+msgid "WhatsappBro {version} is available"
 msgstr ""
 
 #: src/ui/mod.rs:596
@@ -3720,7 +3720,7 @@ msgid "Participant details are not available yet"
 msgstr ""
 
 #: src/ui/update.rs:25 src/ui/update.rs:38
-msgid "Update ZapFast"
+msgid "Update WhatsappBro"
 msgstr ""
 
 #: src/ui/update.rs:49
@@ -3750,7 +3750,7 @@ msgstr ""
 
 #: src/ui/update.rs:113
 msgid ""
-"Finish any unsent messages or recordings before restarting. ZapFast will "
+"Finish any unsent messages or recordings before restarting. WhatsappBro will "
 "briefly disconnect, then reconnect automatically."
 msgstr ""
 

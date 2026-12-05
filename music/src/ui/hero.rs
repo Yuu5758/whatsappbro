@@ -265,7 +265,7 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, now: f64) {
 
     // Half the screen stood wide: enough for a cover, its words and a grid,
     // without the stage pushing the rows below off the first view.
-    let screen = ui.ctx().input(|i| i.raw.screen_rect.unwrap_or(ui.clip_rect()));
+    let screen = crate::screen_rect(ui.ctx());
     let height = (screen.height() * 0.52).clamp(300.0, 430.0);
     let width = ui.available_width();
     let (band, band_resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
@@ -337,7 +337,7 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, now: f64) {
     let wash_veil = if light {
         theme::with_alpha(bg_mid, if on_gacha { 0.80 } else { 0.72 })
     } else {
-        Color32::from_black_alpha(if on_gacha { 135 } else { 95 })
+        Color32::from_black_alpha(if on_gacha { 155 } else { 130 })
     };
     ui.painter().rect_filled(bleed, 0.0, wash_veil);
     melt(ui, bleed, bg_top, bg_mid, bg_bot);
@@ -441,9 +441,9 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, now: f64) {
             ui.painter().text(pos2(gx, gy0 + 7.0), Align2::LEFT_CENTER, &grid_label.to_uppercase(), theme::semibold(10.5), grid_hdr_col);
             let mut y = gy0 + 22.0;
             let acts = &mut app.actions;
-            for r in &rows {
+            for (idx, r) in rows.iter().enumerate() {
                 let rect = Rect::from_min_size(pos2(gx, y), vec2(gw, 50.0));
-                let resp = ui.interact(rect, egui::Id::new(("hero-grid", gx as u32, y as u32)), Sense::click());
+                let resp = ui.interact(rect, egui::Id::new(("hero-grid", idx)), Sense::click());
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                 let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
                 if h > 0.0 {

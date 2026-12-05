@@ -22,8 +22,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .corner_radius(CornerRadius::same(theme::RADIUS + 4))
         .inner_margin(Margin::same(22))
         .shadow(palette.modal_shadow());
-    egui::Window::new(crate::i18n::gettext(locale, "Update ZapFast"))
-        .id(egui::Id::new("zapfast-update"))
+    egui::Window::new(crate::i18n::gettext(locale, "Update WhatsappBro"))
+        .id(egui::Id::new("whatsappbro-update"))
         .title_bar(false)
         .resizable(false)
         .auto_sized()
@@ -35,7 +35,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.horizontal(|ui| {
                 theme::text(
                     ui,
-                    crate::i18n::gettext(locale, "Update ZapFast"),
+                    crate::i18n::gettext(locale, "Update WhatsappBro"),
                     theme::bold(20.0),
                     palette.text,
                 );
@@ -110,7 +110,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         egui::Label::new(
                             RichText::new(crate::i18n::gettext(
                                 locale,
-                                "Finish any unsent messages or recordings before restarting. ZapFast will briefly disconnect, then reconnect automatically.",
+                                "Finish any unsent messages or recordings before restarting. WhatsappBro will briefly disconnect, then reconnect automatically.",
                             ))
                             .font(theme::regular(14.0))
                             .color(palette.secondary),
@@ -137,6 +137,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     if let DownloadState::Failed(error) = &app.update_download {
                         message(ui, error, palette.danger);
                         ui.add_space(8.0);
+                        release_link = crate::i18n::gettext(locale, "Download from GitHub");
                     }
                     match &app.update_support {
                         None => {

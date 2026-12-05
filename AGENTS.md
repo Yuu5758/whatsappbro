@@ -1,24 +1,24 @@
-# ZapFast agent guide
+# WhatsappBro agent guide
 
-ZapFast is a small native WhatsApp client: Rust, egui, and the
+WhatsappBro is a small native WhatsApp client: Rust, egui, and the
 [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) library for the
 protocol. These notes are for coding agents and new contributors.
 
 ## Product boundaries
 
 - Keep it a small native client. No browser engine, no telemetry, no
-  hosted backend, no ZapFast-operated account system. Features never send
+  hosted backend, no WhatsappBro-operated account system. Features never send
   message content to a third party.
-- WhatsApp only. ZapFast is a client for WhatsApp accounts and will not
+- WhatsApp only. WhatsappBro is a client for WhatsApp accounts and will not
   speak other networks or protocols (Matrix, Signal, Telegram, IRC, XMPP)
   or bridge to them.
-- No automation, ever. ZapFast is for a person reading and writing their
+- No automation, ever. WhatsappBro is for a person reading and writing their
   own chats by hand. It will not have bots, an MCP server, or any API,
   command-line, plugin or scripting interface that reads, exports or sends
   messages for another program, nor scheduled, bulk or automatic replies.
   WhatsApp's terms forbid automated use, and it bans accounts for it, so such
   a feature would put every user's account at risk. Opening a chat from a
-  link or `zapfast <number>`, which only shows the chat to the person, is
+  link or `whatsappbro <number>`, which only shows the chat to the person, is
   not automation.
 - Do not copy dependency source into this repository. For a dependency fix,
   use a fork under `github.com/crmne/` pinned to a commit and contribute the
@@ -208,7 +208,7 @@ protocol. These notes are for coding agents and new contributors.
   instead, or a call answered before its media is up leaves the microphone a
   second behind and the canceller cancels nothing. One `FarEnd` per call
   links the two sides across device changes.
-  `ZAPFAST_CALL_AUDIO_DUMP=<folder>` (`call_audio/dump.rs`, never by
+  `WHATSAPPBRO_CALL_AUDIO_DUMP=<folder>` (`call_audio/dump.rs`, never by
   default) writes each microphone stream's reference, raw microphone and
   output as 16 kHz float WAV in the canceller's 10 ms chunks, plus the order
   they were fed in; `examples/aec_replay.rs` replays one exactly (a test
@@ -216,7 +216,7 @@ protocol. These notes are for coding agents and new contributors.
   `chain::apply_setting`'s names), scores far-end-only seconds and a voice
   mixed in, and measures the true echo delay by cross-correlation. Recordings
   are real voices and never enter the repository:
-  `ZAPFAST_ECHO_RECORDING=<…-reference.wav>` runs the recorded-room test on
+  `WHATSAPPBRO_ECHO_RECORDING=<…-reference.wav>` runs the recorded-room test on
   one, which passes untouched without it. AGC2 applies digital gain only, from 0 up to 20 dB (normalize's
   cap), never the system's microphone volume. Headphones need no setting:
   AEC3's transparent mode stops suppressing when it hears no echo. `backend/worker/calls.rs` owns at most one
@@ -314,7 +314,7 @@ protocol. These notes are for coding agents and new contributors.
   encoder's target leaves room for them. The
   call's heartbeat logs both directions' frame counts, keyframes and decode
   failures, and the peer's H.264 profile (`src/call_diag.rs`);
-  `ZAPFAST_CALL_VIDEO_DUMP=<folder>` writes both directions' access units as
+  `WHATSAPPBRO_CALL_VIDEO_DUMP=<folder>` writes both directions' access units as
   raw H.264 for offline analysis, never by default. The camera is thinned to every nth frame of its measured rate and
   stamped from capture time, never thinned by elapsed time; the peer's access
   units decode on a thread of their own and reach the window as
@@ -347,20 +347,20 @@ protocol. These notes are for coding agents and new contributors.
 - Chat ids are canonical strings: a chat behind a privacy id (`@lid`) is
   filed under its phone number once the mapping is known. Use
   `Worker::canonical` for anything that arrives as a `Jid`.
-- Updates come from fastframe-update: `src/updates.rs` holds ZapFast's
+- Updates come from fastframe-update: `src/updates.rs` holds WhatsappBro's
   `UpdateConfig` (legacy `fastsapp` names, the publisher key) and the
   proxy-aware client. It downloads verified GitHub releases and hands
   installation to a helper after an explicit restart action. `main` calls
   `fastframe_update::intercept` before anything else, so `--apply-update`,
   `--update-receipt` and `--update-error` keep working with older releases'
   helpers (`tests/update_flags.rs`). Portable releases carry
-  `packaging/zapfast-portable.txt`; the Windows installer has its own marker.
-- Custom themes come from fastframe-theme (`theme::Catalog`, ZapFast's
+  `packaging/whatsappbro-portable.txt`; the Windows installer has its own marker.
+- Custom themes come from fastframe-theme (`theme::Catalog`, WhatsappBro's
   `fastframe_theme::Palette` impl in `src/theme.rs`): it scans local JSON
   palettes off the UI thread, and the app caches the last usable choice in
   settings, with the palettes shared with Spotifast embedded as defaults. On Linux filesystem notifications reload the catalog and the active
   Omarchy palette without a repaint timer; following Omarchy does not require
-  packaged assets. Changing `contrib/omarchy/zapfast.json.tpl` means saving the
+  packaged assets. Changing `contrib/omarchy/whatsappbro.json.tpl` means saving the
   old text in `contrib/omarchy/previous/` and listing it in
   `omarchy_previous_templates`, so untouched installed copies are upgraded. Native packages ship optional hooks and templates, preserving
   existing per-user files. `reload-themes` uses the single-instance channel
@@ -568,7 +568,7 @@ protocol. These notes are for coding agents and new contributors.
   player must use an explicit `Layout::left_to_right` at their own width.
   `src/ui/picker.rs` is the emoji/GIF/sticker panel. GIF search uses the
   key from Settings, else one baked in at build time from
-  `ZAPFAST_GIPHY_KEY` (`option_env!`); the repository carries none. The
+  `WHATSAPPBRO_GIPHY_KEY` (`option_env!`); the repository carries none. The
   phone's recently used stickers arrive in `HistorySync.recent_stickers`
   when the device links and live in the archive's `stickers` table as raw
   `StickerMetadata`, fetched when the picker opens. Favourite stickers sync
@@ -595,25 +595,25 @@ protocol. These notes are for coding agents and new contributors.
   exists), and `src/macos.rs` hands its menu events to `fastframe_tray::claim_menu_event` first.
   The process Dock icon and unread badge use fastframe-dock; a Cargo run
   gets the embedded icon, while a packaged app keeps its bundle icon. The
-  unread-chat count stays in ZapFast and survives window replacement.
-  Clicking the macOS menu-bar icon opens its menu; **Show or hide ZapFast**
+  unread-chat count stays in WhatsappBro and survives window replacement.
+  Clicking the macOS menu-bar icon opens its menu; **Show or hide WhatsappBro**
   toggles the window, and clicking the Dock icon shows it. On macOS closing
-  always keeps ZapFast running, as other Mac apps do: `App::dock` (a
+  always keeps WhatsappBro running, as other Mac apps do: `App::dock` (a
   `fastframe_tray::Dock`) hears Dock clicks with or without a menu-bar item,
   and the setting, shown there as **Show in the menu bar**, decides only the
-  item. Elsewhere closing keeps ZapFast running only while `Tray::is_shown`: on Linux the
+  item. Elsewhere closing keeps WhatsappBro running only while `Tray::is_shown`: on Linux the
   item exists before a panel shows it (a start at login beats the panel, and
   GNOME's tray watcher) and registers once one appears. A hidden start with
   an item no panel shows yet waits `TRAY_WAIT` (30 s) for one in
   `App::check_tray_wait`, then shows the window (#429). A
   hidden start makes the macOS item with `Tray::create_item`, which does not
-  bring ZapFast forward; a window's `attach` makes it otherwise.
+  bring WhatsappBro forward; a window's `attach` makes it otherwise.
   `src/single_instance.rs` claims fastframe-instance's slot in the runtime
   directory (`Slot::at(runtime, "fastsapp")`, so requests and replies stay
   `fastsapp:show` and `fastsapp:ok` for older copies), and a second launch
   asks the first to surface over a private socket (a token-checked loopback
   port on Windows); the handler queues `ControlCommand`s and declines unknown
-  verbs. The fixed port 47119 that 0.15-era copies look for stays in ZapFast,
+  verbs. The fixed port 47119 that 0.15-era copies look for stays in WhatsappBro,
   answered once the slot is claimed. `src/notify.rs` sends desktop notifications
   for `Event::Incoming` (live messages from others, not history) when the
   reader is away from that chat; a click carries the chat and the message
@@ -776,8 +776,8 @@ A release is not finished when the tag is pushed. Do these in order:
    `packaging/release-notes/vX.Y.Z.md`: the release workflow publishes that
    file as the release description, and a stable tag without it fails. Link
    screenshots at the release's asset URLs
-   (`https://github.com/crmne/zapfast/releases/download/vX.Y.Z/NAME.png`).
-   In the same commit, set `zapfast_version` in `docs/_config.yml` and the
+   (`https://github.com/Yuu5758/whatsappbro/releases/download/vX.Y.Z/NAME.png`).
+   In the same commit, set `whatsappbro_version` in `docs/_config.yml` and the
    version menu in `docs/_data/versions.yml` to the new version. The site's
    `/` is built from the newest release tag and published when the release
    is, by which time its files exist, so the tag's docs must already name
@@ -792,16 +792,16 @@ A release is not finished when the tag is pushed. Do these in order:
 3. Upload the screenshots to the release as assets with the names the notes
    link, then open the published release and check the text, every image,
    and every download link. Never leave generated placeholder notes.
-4. Once the release is published, open zapfast.rocks and check that the
+4. Once the release is published, open github.com/Yuu5758/whatsappbro and check that the
    download page offers the new version and every download link loads. Set
-   `release_asset_prefix` to `zapfast` and `release_app_name` to `ZapFast`
+   `release_asset_prefix` to `whatsappbro` and `release_app_name` to `WhatsappBro`
    only once those assets exist.
 5. Update the AUR packages from the templates in `packaging/arch/`. The shared
    packaging workflow generates versions, hashes and `.SRCINFO` after the
    release exists, and publishes when `PUBLISH_AUR` and the required secrets
    are configured. Otherwise use `native-packages` to build, stage,
    review and publish the generated recipes; see `PACKAGING.md`. Validate
-   native builds with `makepkg -f`. A recipe-only `zapfast-git` change does
+   native builds with `makepkg -f`. A recipe-only `whatsappbro-git` change does
    not require an application release.
 
 ## Definition of done

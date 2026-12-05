@@ -25,7 +25,6 @@ fn plaintext(path: &Path) -> Result<bool> {
 }
 
 const KEYRING_SERVICE: &str = "rocks.whatsappbro.WhatsappBro";
-const LEGACY_KEYRING_SERVICE: &str = "rocks.zapfast.ZapFast";
 
 pub(super) fn key_for(path: &Path) -> Result<Zeroizing<[u8; 32]>> {
     let parent = path.parent().context("Archive has no parent directory")?;
@@ -36,17 +35,6 @@ pub(super) fn key_for(path: &Path) -> Result<Zeroizing<[u8; 32]>> {
         .build(KEYRING_SERVICE, &identity, None)
         .map_err(keyring_error)
         .context("The OS keyring could not open WhatsappBro's archive key")?;
-    // Migrate an existing key stored under ZapFast's service name if present.
-    if matches!(entry.get_secret(), Err(keyring_core::Error::NoEntry))
-        && let Ok(legacy) = store.build(LEGACY_KEYRING_SERVICE, &identity, None)
-        && let Ok(secret) = legacy.get_secret()
-        && secret.len() == 32
-    {
-        let _ = entry.set_secret(&secret);
-        let mut key = Zeroizing::new([0; 32]);
-        key.copy_from_slice(&secret);
-        return Ok(key);
-    }
     key_from_entry(path, &entry)
 }
 
@@ -81,14 +69,7 @@ fn copy_archive_key_in(
         .build(KEYRING_SERVICE, &old_id, None)
         .map_err(keyring_error)
         .context("The OS keyring could not open WhatsappBro's archive key")?;
-    let secret_result = match old_entry.get_secret() {
-        Err(keyring_core::Error::NoEntry) => store
-            .build(LEGACY_KEYRING_SERVICE, &old_id, None)
-            .map_err(keyring_error)
-            .context("The OS keyring could not open WhatsappBro's archive key")?
-            .get_secret(),
-        other => other,
-    };
+    let secret_result = old_entry.get_secret();
     let key = match secret_result {
         Ok(secret) => {
             ensure!(
@@ -137,14 +118,12 @@ fn copy_archive_key_in(
 /// such as a removed account's. Never call it while the archive exists.
 pub fn forget_archive_key(identity: &str) -> Result<()> {
     let store = platform_store()?;
-    for service in [KEYRING_SERVICE, LEGACY_KEYRING_SERVICE] {
-        let entry = store
-            .build(service, identity, None)
-            .map_err(keyring_error)?;
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring_core::Error::NoEntry) => {}
-            Err(error) => return Err(keyring_error(error)),
-        }
+    let entry = store
+        .build(KEYRING_SERVICE, identity, None)
+        .map_err(keyring_error)?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring_core::Error::NoEntry) => {}
+        Err(error) => return Err(keyring_error(error)),
     }
     Ok(())
 }
@@ -396,7 +375,7 @@ mod tests {
         let directory = directory();
         let path = directory.path().join("archive.db");
         let store = keyring_core::mock::Store::new().unwrap();
-        let entry = store.build("zapfast-test", "archive", None).unwrap();
+        let entry = store.build("whatsappbro-test", "archive", None).unwrap();
         let key = key_from_entry(&path, &entry).unwrap();
         assert_eq!(*key, *key_from_entry(&path, &entry).unwrap());
         let connection = open(&path, &key).unwrap();
@@ -491,7 +470,7 @@ mod tests {
             let path = directory.path().join("archive.db");
             let kept = directory.path().join("archive-unreadable.db");
             let store = keyring_core::mock::Store::new().unwrap();
-            let entry = store.build("zapfast-test", "archive", None).unwrap();
+            let entry = store.build("whatsappbro-test", "archive", None).unwrap();
             let original_key = key_from_entry(&path, &entry).unwrap();
             let connection = open(&path, &original_key).unwrap();
             connection
@@ -522,7 +501,7 @@ mod tests {
         let directory = directory();
         let path = directory.path().join("archive.db");
         let store = keyring_core::mock::Store::new().unwrap();
-        let entry = store.build("zapfast-test", "archive", None).unwrap();
+        let entry = store.build("whatsappbro-test", "archive", None).unwrap();
         entry.set_secret(&[]).unwrap();
         for contents in [b"".as_slice(), HEADER.as_slice()] {
             fs::write(&path, contents).unwrap();

@@ -799,6 +799,8 @@ pub struct App {
     /// A newer release than this build, once GitHub has said so.
     pub update: Option<crate::updates::Release>,
     last_update_check: Option<Instant>,
+    notified_update_version: Option<String>,
+    update_notification_clicked: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub show_update: bool,
     pub update_download: crate::updates::DownloadState,
     pub update_support: Option<Result<crate::updates::Installation, String>>,
@@ -905,7 +907,7 @@ pub struct App {
     /// texture each is drawn through.
     pub call_member_frames: HashMap<String, std::sync::Arc<egui::ColorImage>>,
     pub call_member_textures: HashMap<String, CallTexture>,
-    /// Whether ZapFast starts at login, when this installation supports it.
+    /// Whether WhatsappBro starts at login, when this installation supports it.
     pub start_with_system: Option<bool>,
     /// The read or change of the login item running on its thread.
     login_item: crate::autostart::LoginItem,
@@ -942,7 +944,7 @@ pub struct App {
     /// its command line tool.
     #[cfg(test)]
     test_raised: bool,
-    /// Whether the tray menu offers "Lock ZapFast": whether an app lock
+    /// Whether the tray menu offers "Lock WhatsappBro": whether an app lock
     /// password was set when it last changed.
     tray_lockable: bool,
     /// Whether the app is running without a window.
@@ -1228,7 +1230,7 @@ fn wayland_session() -> bool {
 }
 
 /// The app outlives its window: closing it with "keep running" on hides
-/// ZapFast, and the tray, a notification or another launch brings it back.
+/// WhatsappBro, and the tray, a notification or another launch brings it back.
 impl fastframe_shell::Resident for App {
     fn closed(&self) -> fastframe_shell::Closed {
         if self.quit_requested {
@@ -1329,11 +1331,11 @@ fn tray_action(event: fastframe_tray::Event, window_hidden: bool) -> Option<Acti
     })
 }
 
-/// The tray item: ZapFast's icon, and a menu to show or hide the window,
+/// The tray item: WhatsappBro's icon, and a menu to show or hide the window,
 /// to lock it while an app lock password is set, and to quit. The title and
 /// the menu never name a chat, so they are safe while locked.
 ///
-/// "Lock ZapFast" is always in the menu, hidden without a password;
+/// "Lock WhatsappBro" is always in the menu, hidden without a password;
 /// `App::sync_tray` shows or hides it as the password is set or removed.
 fn tray_config(lockable: bool) -> fastframe_tray::Config {
     use fastframe_tray::MenuItem;
@@ -1361,8 +1363,8 @@ fn wants_tray_item(allowed: bool, keep_running: bool, exists: bool) -> bool {
     allowed && keep_running && !exists
 }
 
-/// Whether closing the window keeps ZapFast running. On macOS the Dock
-/// brings the window back, so closing it keeps ZapFast running as other Mac
+/// Whether closing the window keeps WhatsappBro running. On macOS the Dock
+/// brings the window back, so closing it keeps WhatsappBro running as other Mac
 /// apps do, and the setting decides only the menu-bar item. Elsewhere only a
 /// tray item a panel shows can bring it back.
 fn closing_keeps_running(dock: bool, tray_shown: bool, keep_running: bool) -> bool {
@@ -1444,7 +1446,7 @@ impl App {
         app.pauses_media = true;
         app.call_tones = crate::call_tones::Tones::new(true);
         app.badge = Some(crate::notify::Badge::new(fastframe_desktop::desktop_entry(
-            "zapfast",
+            "whatsappbro",
         )));
         app.custom_themes
             .enable_desktop_themes(crate::theme::DESKTOP_THEMES);
@@ -1521,7 +1523,7 @@ impl App {
     pub fn start_hidden(&mut self) {
         self.hide_intent = true;
         // No window will attach the tray, which makes the macOS item; make
-        // it now without bringing ZapFast forward.
+        // it now without bringing WhatsappBro forward.
         if let Some(tray) = &mut self.tray {
             tray.create_item();
         }
@@ -1571,7 +1573,7 @@ impl App {
                 _ => Palette::dark(),
             });
         let locale = crate::i18n::resolve(settings.interface_language);
-        // With a password set, ZapFast starts locked.
+        // With a password set, WhatsappBro starts locked.
         let app_lock = crate::app_lock::AppLock::new(settings.app_lock_hash.is_some());
         let tray_lockable = settings.app_lock_hash.is_some();
         let mut app = Self {
@@ -1743,6 +1745,10 @@ impl App {
             events_hidden: false,
             update: None,
             last_update_check: None,
+            notified_update_version: None,
+            update_notification_clicked: std::sync::Arc::new(
+                std::sync::atomic::AtomicBool::new(false),
+            ),
             show_update: false,
             update_download: Default::default(),
             update_support: None,
@@ -2247,7 +2253,7 @@ impl App {
         }
     }
 
-    /// Whether closing the window keeps ZapFast running, hidden.
+    /// Whether closing the window keeps WhatsappBro running, hidden.
     pub fn keeps_running_on_close(&self) -> bool {
         closing_keeps_running(
             self.dock.is_some(),
@@ -2267,7 +2273,7 @@ impl App {
 
     /// Whether a panel shows the tray item now, so a hidden window can be
     /// brought back from it. On Linux the item exists before a panel shows
-    /// it (ZapFast started at login before the panel), and on a desktop
+    /// it (WhatsappBro started at login before the panel), and on a desktop
     /// without one it never is.
     fn tray_shown(&self) -> bool {
         #[cfg(test)]
@@ -2388,7 +2394,7 @@ impl App {
         self.tray_colour_checked = None;
     }
 
-    /// Offers "Lock ZapFast" in the tray exactly while an app lock password
+    /// Offers "Lock WhatsappBro" in the tray exactly while an app lock password
     /// is set, so setting or removing one changes the menu at once, and
     /// makes the item when the setting that wants it is turned on.
     fn sync_tray(&mut self) {
@@ -2503,6 +2509,15 @@ impl App {
     /// window when needed. The click carries the message, so the reader lands
     /// on what the notification showed, not on the end of the chat.
     fn handle_notification_opens(&mut self) {
+        if self
+            .update_notification_clicked
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            self.actions.push(Action::ShowWindow);
+            if self.update.is_some() {
+                self.actions.push(Action::ShowUpdate);
+            }
+        }
         let opened: Vec<crate::notify::NotificationTarget> = std::mem::take(
             &mut *self
                 .notification_opens
@@ -2628,11 +2643,11 @@ impl App {
     }
 
     /// Announces a message while the app lock is on, or with notification
-    /// content turned off: "New message" from ZapFast, without the chat, the
+    /// content turned off: "New message" from WhatsappBro, without the chat, the
     /// sender, the text or a picture, so the desktop shows nothing the lock
     /// screen hides. A chat's own sound and the mention sound would tell who
     /// wrote, so only the message sound plays, still silent for groups when
-    /// group sounds are off. The click target stays inside ZapFast: it opens
+    /// group sounds are off. The click target stays inside WhatsappBro: it opens
     /// the message, once unlocked behind the lock.
     fn notify_without_content(
         &mut self,
@@ -4925,7 +4940,27 @@ impl App {
                     published_at: None,
                 };
                 if self.update.as_ref() != Some(&notice) {
-                    self.toast(format!("WhatsappBro {} is available", notice.version));
+                    let headline = crate::i18n::gettext(
+                        self.locale,
+                        "WhatsappBro {version} is available",
+                    )
+                    .replace("{version}", &notice.version);
+                    self.toast(headline.clone());
+                    if self.notified_update_version.as_deref() != Some(notice.version.as_str()) {
+                        self.notified_update_version = Some(notice.version.clone());
+                        let waker = self.waker.clone();
+                        crate::notify::show_update(
+                            headline,
+                            crate::i18n::gettext(
+                                self.locale,
+                                "Download update",
+                            )
+                            .into_owned(),
+                            self.settings.message_sound.clone(),
+                            std::sync::Arc::clone(&self.update_notification_clicked),
+                            move || waker.wake(),
+                        );
+                    }
                 }
                 self.update = Some(notice);
             }
@@ -5059,7 +5094,7 @@ impl App {
                     ),
                     ArchiveFailure::Write => crate::i18n::gettext(
                         self.locale,
-                        "WhatsApp updated this chat, but ZapFast could not save the change",
+                        "WhatsApp updated this chat, but WhatsappBro could not save the change",
                     ),
                 };
                 self.toast_error(message);
@@ -5829,7 +5864,7 @@ impl App {
             }
             Refusal::Offline => crate::i18n::gettext(
                 self.locale,
-                "Not sent: ZapFast is not connected to WhatsApp.",
+                "Not sent: WhatsappBro is not connected to WhatsApp.",
             ),
             Refusal::QuoteUnavailable => crate::i18n::gettext(
                 self.locale,
@@ -7183,7 +7218,9 @@ impl App {
     /// from `eframe::App::logic`, after [`Self::background_frame`].
     pub fn window_logic(&mut self, ctx: &egui::Context) {
         self.sync_window_state(ctx);
+        let dark = self.palette.dark;
         if let Some(music) = &mut self.music {
+            music.sync_host_theme(dark);
             music.tick(ctx, self.page == Page::Music);
         }
         // Close the window and continue headless when background mode is
@@ -7906,7 +7943,7 @@ impl App {
                     // own, or one that never decodes would download forever:
                     // the bubble offers the retry, as a failed download does.
                     log::warn!("a downloaded attachment could not be displayed");
-                    media.state = MediaState::Failed("ZapFast could not display this file".into());
+                    media.state = MediaState::Failed("WhatsappBro could not display this file".into());
                 } else if !matches!(media.state, MediaState::Downloading) {
                     // Gone from the disk: it downloads again like any
                     // attachment that was never downloaded.
@@ -8121,7 +8158,7 @@ impl App {
                     } else {
                         self.toast(crate::i18n::gettext(
                             self.locale,
-                            "ZapFast can't join group calls yet: open the link on your phone.",
+                            "WhatsappBro can't join group calls yet: open the link on your phone.",
                         ));
                     }
                 } else if let Some(code) = crate::safety::group_invite_code(&url) {
@@ -9371,7 +9408,7 @@ impl App {
                     self.toast_error(
                         crate::i18n::gettext(
                             self.locale,
-                            "You have {limit} labels, the most ZapFast keeps.",
+                            "You have {limit} labels, the most WhatsappBro keeps.",
                         )
                         .replace("{limit}", &crate::archive::LABEL_LIMIT.to_string()),
                     );
@@ -10600,7 +10637,7 @@ impl App {
         }
     }
 
-    /// Collects a finished password check, and locks once ZapFast has gone
+    /// Collects a finished password check, and locks once WhatsappBro has gone
     /// unused for the chosen time. Inactivity counts while the window is
     /// hidden too: only input in the window restarts it.
     fn tick_app_lock(&mut self, ctx: &egui::Context) {
@@ -10617,7 +10654,7 @@ impl App {
         if self.app_lock.is_locked() {
             return;
         }
-        // Recording a voice message is using ZapFast, keys or not.
+        // Recording a voice message is using WhatsappBro, keys or not.
         if self.recording.is_some() {
             self.app_lock.note_input();
         }
@@ -11880,7 +11917,8 @@ impl App {
     }
 
     pub fn init_music(&mut self, ctx: &egui::Context, gl: Option<&eframe::glow::Context>) {
-        if self.music.is_some() {
+        if let Some(music) = &mut self.music {
+            music.rebind_context(ctx, gl);
             return;
         }
         let dir = self.dirs.state.join("music");
@@ -11890,12 +11928,20 @@ impl App {
         }
     }
 
+    pub fn destroy_music_gl(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some(music) = &mut self.music {
+            music.destroy_gl(gl);
+        }
+    }
+
     pub fn has_music_track(&self) -> bool {
         self.music.as_ref().is_some_and(|m| m.has_track())
     }
 
     pub fn show_music_page(&mut self, ui: &mut egui::Ui) {
+        let dark = self.palette.dark;
         if let Some(music) = &mut self.music {
+            music.sync_host_theme(dark);
             music.show_page(ui);
         } else {
             ui.centered_and_justified(|ui| {
@@ -11916,7 +11962,9 @@ impl App {
     }
 
     pub fn show_music_modal(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        let dark = self.palette.dark;
         if let Some(music) = &mut self.music {
+            music.sync_host_theme(dark);
             music.show_modal(ctx, rect);
         }
     }
@@ -12812,7 +12860,7 @@ mod tests {
     }
 
     fn app() -> App {
-        let root = std::env::temp_dir().join(format!("zapfast-app-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("whatsappbro-app-{}", std::process::id()));
         App::headless(AppDirs::under(&root), Settings::default()).0
     }
 
@@ -15248,7 +15296,7 @@ mod tests {
         );
     }
 
-    /// `zapfast quit` takes the tray's Quit path, and does even behind the
+    /// `whatsappbro quit` takes the tray's Quit path, and does even behind the
     /// app lock, since quitting reveals nothing.
     #[test]
     fn a_quit_request_quits_even_behind_the_lock() {
@@ -15748,7 +15796,7 @@ mod tests {
         );
     }
 
-    /// Demo and test runs share the machine with a linked ZapFast, whose real
+    /// Demo and test runs share the machine with a linked WhatsappBro, whose real
     /// taskbar badge they must not overwrite.
     /// A background page is not an answer to a request the reader made.
     /// Counting it as one would look like the phone missing, and back off the
@@ -17523,7 +17571,7 @@ mod tests {
 
     #[test]
     fn an_album_answer_for_another_chat_is_dropped() {
-        let root = std::env::temp_dir().join(format!("zapfast-album-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("whatsappbro-album-{}", std::process::id()));
         let (mut app, events) = App::headless(AppDirs::under(&root), Settings::default());
         app.viewer_media_chat = Some("1@s.whatsapp.net".into());
         // An album for a chat the viewer has already left arrives too late.
@@ -18108,7 +18156,7 @@ mod tests {
         assert!(!app.hide_intent);
     }
 
-    /// On Linux the tray item exists before a panel shows it (ZapFast started
+    /// On Linux the tray item exists before a panel shows it (WhatsappBro started
     /// at login before the panel, or a desktop without one). Until a panel
     /// shows it, closing quits and the window is not hidden, since nothing
     /// could bring it back. A hidden start waits for a panel instead; see
@@ -18138,7 +18186,7 @@ mod tests {
     }
 
     /// On macOS the Dock brings a closed window back, so closing it keeps
-    /// ZapFast running with or without a menu-bar item, and the setting
+    /// WhatsappBro running with or without a menu-bar item, and the setting
     /// decides only the item. A hidden start still needs the item: the
     /// Dock's reopen handler needs a window made first.
     #[test]
@@ -18166,7 +18214,7 @@ mod tests {
         assert!(Resident::start_hidden(&mut app));
     }
 
-    /// At login on GNOME the tray watcher comes up after ZapFast (#429): a
+    /// At login on GNOME the tray watcher comes up after WhatsappBro (#429): a
     /// hidden start keeps the window hidden while it waits for a panel, stays
     /// hidden once one shows the item, and shows the window if none has
     /// within `TRAY_WAIT`.
@@ -18871,7 +18919,7 @@ mod tests {
 
     #[test]
     fn a_gone_label_leaves_the_list_showing_all_chats() {
-        let root = std::env::temp_dir().join(format!("zapfast-labels-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("whatsappbro-labels-{}", std::process::id()));
         let (mut app, events) = App::headless(AppDirs::under(&root), Settings::default());
         let ctx = egui::Context::default();
         app.labels = vec![label("label-1", "Work"), label("label-2", "Home")];
@@ -18949,7 +18997,7 @@ mod tests {
         }
     }
 
-    /// The tray offers "Lock ZapFast" as soon as a password is set and stops
+    /// The tray offers "Lock WhatsappBro" as soon as a password is set and stops
     /// as soon as it is removed, not at the next start.
     #[test]
     fn the_tray_offers_the_lock_while_a_password_is_set() {
@@ -19080,7 +19128,7 @@ mod tests {
         app.maybe_download_update();
         assert!(matches!(app.update_download, DownloadState::Idle));
         let installation = Installation {
-            executable: PathBuf::from("/fixture/zapfast"),
+            executable: PathBuf::from("/fixture/whatsappbro"),
             kind: Kind::Portable,
         };
         app.update_support = Some(Ok(installation.clone()));
@@ -19125,7 +19173,7 @@ mod tests {
 
     #[test]
     fn losing_focus_takes_effect_before_processing_an_incoming_chat_update() {
-        let root = std::env::temp_dir().join("zapfast-focus-test");
+        let root = std::env::temp_dir().join("whatsappbro-focus-test");
         let (mut app, events) = App::headless(AppDirs::under(&root), Settings::default());
         let mut chat = Chat::new("peer@s.whatsapp.net".into(), "Peer".into());
         chat.unread = 1;
@@ -21253,7 +21301,7 @@ mod tests {
             .unwrap();
         app.handle_events();
         assert_eq!(states(&app), [MediaState::Idle, MediaState::Downloading]);
-        let path = PathBuf::from("/cache/zapfast/media/carousel-card-1.jpg");
+        let path = PathBuf::from("/cache/whatsappbro/media/carousel-card-1.jpg");
         events
             .send(Event::Media {
                 card: Some(1),
@@ -25733,7 +25781,7 @@ mod tests {
 
     #[test]
     fn a_saved_speed_between_choices_snaps_to_one() {
-        let root = std::env::temp_dir().join(format!("zapfast-speed-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("whatsappbro-speed-{}", std::process::id()));
         let settings = Settings {
             voice_speed: 1.3,
             ..Settings::default()
@@ -26131,7 +26179,7 @@ mod name_tests {
     use crate::model::{Contact, Content, Delivery, MentionRef};
 
     fn app() -> App {
-        let root = std::env::temp_dir().join(format!("zapfast-names-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("whatsappbro-names-{}", std::process::id()));
         let (mut app, _events) = App::headless(AppDirs::under(&root), Settings::default());
         app.me = Some("15550001111@s.whatsapp.net".into());
         app.me_name = Some("Carmine".into());
@@ -26451,7 +26499,7 @@ mod app_lock_tests {
 
     fn app_with(settings: Settings) -> App {
         let root = std::env::temp_dir().join(format!(
-            "zapfast-app-lock-{}-{:?}",
+            "whatsappbro-app-lock-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));

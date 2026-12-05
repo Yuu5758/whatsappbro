@@ -606,7 +606,7 @@ impl CameraCapture {
         let stopping = Arc::clone(&running);
         let forced = Arc::clone(&keyframe);
         std::thread::Builder::new()
-            .name("zapfast-camera".to_owned())
+            .name("whatsappbro-camera".to_owned())
             .spawn(move || {
                 let _alive = alive;
                 let controls = CaptureControls {
@@ -1301,7 +1301,7 @@ fn decode_remote(
     diag: Arc<crate::call_diag::CallVideo>,
 ) {
     let spawned = std::thread::Builder::new()
-        .name("zapfast-remote-video".to_owned())
+        .name("whatsappbro-remote-video".to_owned())
         .spawn(move || {
             use openh264::formats::YUVSource as _;
 
@@ -1507,7 +1507,7 @@ impl std::fmt::Display for Cancelled {
 
 impl std::error::Error for Cancelled {}
 
-/// Whether ZapFast takes part in group calls: starts them from a group's header or the Calls
+/// Whether WhatsappBro takes part in group calls: starts them from a group's header or the Calls
 /// page, rings for them, answers them, and joins call links.
 ///
 /// On since 0.20, as an experiment: a three-person test carried audio every way and video both
@@ -3182,7 +3182,7 @@ impl Call {
     /// Ends a call whose ring lapsed (see [`Call::ring_lapsed`]) as a missed call.
     ///
     /// Left alone, it would hold the account's one call slot for good, and every later offer would
-    /// be refused as busy: the caller hears one ring and the call drops, until ZapFast restarts.
+    /// be refused as busy: the caller hears one ring and the call drops, until WhatsappBro restarts.
     pub fn lapse_ring(&mut self) -> Option<CallUpdate> {
         if self.phase != CallPhase::Incoming {
             return None;

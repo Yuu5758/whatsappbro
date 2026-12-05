@@ -10,19 +10,8 @@ use serde::{Deserialize, Serialize};
 
 include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
 
-fn rebrand(s: Cow<'static, str>) -> Cow<'static, str> {
-    if s.contains("ZapFast") || s.contains("zapfast") {
-        Cow::Owned(
-            s.replace("ZapFast", "WhatsappBro")
-                .replace("zapfast", "whatsappbro"),
-        )
-    } else {
-        s
-    }
-}
-
 pub fn gettext(locale: Locale, msgid: &'static str) -> Cow<'static, str> {
-    rebrand(fastframe_i18n::gettext(locale, msgid))
+    fastframe_i18n::gettext(locale, msgid)
 }
 
 pub fn ngettext(
@@ -31,14 +20,14 @@ pub fn ngettext(
     plural: &'static str,
     count: u32,
 ) -> Cow<'static, str> {
-    rebrand(fastframe_i18n::ngettext(locale, singular, plural, count))
+    fastframe_i18n::ngettext(locale, singular, plural, count)
 }
 
 pub fn pgettext(locale: Locale, context: &'static str, msgid: &'static str) -> Cow<'static, str> {
-    rebrand(fastframe_i18n::pgettext(locale, context, msgid))
+    fastframe_i18n::pgettext(locale, context, msgid)
 }
 
-/// The interface languages ZapFast knows about.
+/// The interface languages WhatsappBro knows about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Locale {
     #[default]
@@ -637,5 +626,16 @@ mod tests {
         assert_eq!(gettext(Locale::Turkish, "Groups"), "Gruplar");
         assert_eq!(pgettext(Locale::Turkish, "sound", "None"), "Yok");
         assert_eq!(gettext(Locale::Turkish, "None"), "None");
+    }
+
+    #[test]
+    fn whatsappbro_msgids_preserve_catalog_translations() {
+        let translated = gettext(Locale::Dutch, "WhatsappBro {version} is available");
+        assert!(translated.contains("WhatsappBro"));
+        assert_eq!(translated, "WhatsappBro {version} is beschikbaar");
+        assert_eq!(
+            gettext(Locale::Dutch, "Update WhatsappBro"),
+            "WhatsappBro bijwerken"
+        );
     }
 }
