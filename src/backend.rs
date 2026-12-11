@@ -1275,7 +1275,9 @@ pub enum Command {
         result: Result<(ChatId, bool), String>,
     },
     /// Ask GitHub whether a newer release exists.
-    CheckForUpdates,
+    CheckForUpdates {
+        manual: bool,
+    },
     InspectUpdate,
     DownloadUpdate {
         release: crate::updates::Release,
@@ -1705,10 +1707,10 @@ pub enum Event {
     Info(String),
     /// A decoded image ready to be written to the clipboard on the interface thread.
     ClipboardImage(Result<crate::model::DecodedImage, String>),
-    /// A newer release than this build exists.
-    UpdateAvailable {
-        version: String,
-        url: String,
+    /// Result of checking GitHub Releases for a newer version.
+    UpdateChecked {
+        result: Result<Option<crate::updates::Release>, String>,
+        manual: bool,
     },
     UpdateSupport(Result<crate::updates::Installation, String>),
     UpdateProgress {

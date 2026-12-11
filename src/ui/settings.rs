@@ -1826,9 +1826,23 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         if let Some(update) = &app.update {
             let label = crate::i18n::gettext(app.locale, "Update to {version}")
                 .replace("{version}", &update.version);
-            if theme::soft_button(ui, &palette, Some(Icon::Download), &label, false).clicked() {
+            if theme::soft_button(ui, &palette, Some(Icon::Download), &label, true).clicked() {
                 app.actions.push(Action::ShowUpdate);
             }
+        }
+        let check_label = if app.update_checking {
+            crate::i18n::gettext(app.locale, "Checking for updates…")
+        } else {
+            crate::i18n::gettext(app.locale, "Check for updates")
+        };
+        if ui
+            .add_enabled_ui(!app.update_checking, |ui| {
+                theme::soft_button(ui, &palette, Some(Icon::Refresh), &check_label, false)
+            })
+            .inner
+            .clicked()
+        {
+            app.actions.push(Action::CheckForUpdates);
         }
         if theme::soft_button(
             ui,

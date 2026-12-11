@@ -40,7 +40,7 @@ use whatsapp_rust::wacore::send::StanzaType;
 use whatsapp_rust::wacore::store::traits::MsgSecretEntry;
 use whatsapp_rust::wacore_binary::builder::NodeBuilder;
 use whatsapp_rust::wacore_binary::{NodeContent, Server};
-use whatsapp_rust::waproto::buffa::Message as _;
+use whatsapp_rust::waproto::protobuf::Message as _;
 use whatsapp_rust::{MexRequest, SendRequest};
 
 use super::bot_replies::HATCH_BOT_FBID_JID;
@@ -150,6 +150,7 @@ struct RegularHighSnapshotSpec;
 
 impl IqSpec for RegularHighSnapshotSpec {
     type Response = Vec<PatchList>;
+    type Error = whatsapp_rust::wacore::appstate::patch_decode::PatchDecodeError;
 
     fn build_iq(&self) -> InfoQuery<'static> {
         let collection = NodeBuilder::new("collection")
@@ -172,7 +173,7 @@ impl IqSpec for RegularHighSnapshotSpec {
     fn parse_response(
         &self,
         response: &whatsapp_rust::wacore_binary::NodeRef<'_>,
-    ) -> Result<Self::Response, anyhow::Error> {
+    ) -> Result<Self::Response, Self::Error> {
         parse_patch_lists_ref(response)
     }
 }
@@ -250,7 +251,14 @@ pub(super) async fn sync_wasa_root_secrets(
 
     for list in lists {
         if let Some(snapshot) = list.snapshot {
-            snapshots.push(snapshot);
+            match snapshot {
+                whatsapp_rust::wacore::appstate::patch_decode::PatchSnapshot::Owned(snap) => {
+                    snapshots.push(snap);
+                }
+                whatsapp_rust::wacore::appstate::patch_decode::PatchSnapshot::Downloaded(view) => {
+                    snapshots.push(view.to_owned_message());
+                }
+            }
         } else if let Some(ext) = list.snapshot_ref {
             let bytes = client
                 .download(&ext, Default::default())

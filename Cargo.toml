@@ -1,6 +1,6 @@
 [package]
 name = "whatsappbro"
-version = "1.0.5"
+version = "1.0.6"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -85,7 +85,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # (#1870, #1880, #1883); upstream #1052. Back to crates.io once released. `voip` is the call stack:
 # signaling, the sans-IO media engine with MLOW and libopus codecs, and the
 # native UDP relay transport.
-whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "719f29498124acaede51c555c8f1c7a1c423fb3d", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native", "voip"] }
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "cb80dfcd8b8c7694850c0b2e4998b89697a47378", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native", "voip", "ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs", "net", "io-util"] }
 # Queue between the call's audio streams and the engine.
 async-channel = "2.5"

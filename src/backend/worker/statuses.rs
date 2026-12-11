@@ -9,7 +9,7 @@ use whatsapp_rust::download::MediaType;
 use whatsapp_rust::prelude::{Jid, MessageField, wa};
 use whatsapp_rust::upload::UploadOptions;
 use whatsapp_rust::wacore::download::Downloadable;
-use whatsapp_rust::waproto::buffa::EnumValue;
+use whatsapp_rust::waproto::protobuf::EnumValue;
 use whatsapp_rust::{MessageId, StatusPrivacySetting, StatusSendOptions};
 
 use super::*;
@@ -207,7 +207,7 @@ impl Worker {
         if base.reaction_message.is_set() || base.enc_reaction_message.is_set() {
             return;
         }
-        let timestamp = info.timestamp.timestamp();
+        let timestamp = info.timestamp.as_secs();
         if timestamp < status_cutoff() {
             return;
         }

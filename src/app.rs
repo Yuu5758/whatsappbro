@@ -804,6 +804,7 @@ pub struct App {
     notified_update_version: Option<String>,
     update_notification_clicked: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub show_update: bool,
+    pub update_checking: bool,
     pub update_download: crate::updates::DownloadState,
     pub update_support: Option<Result<crate::updates::Installation, String>>,
     update_inspecting: bool,
@@ -1753,6 +1754,7 @@ impl App {
                 std::sync::atomic::AtomicBool::new(false),
             ),
             show_update: false,
+            update_checking: false,
             update_download: Default::default(),
             update_support: None,
             update_inspecting: false,
@@ -5066,36 +5068,61 @@ impl App {
                     }
                 }
             }
-            Event::UpdateAvailable { version, url } => {
-                let notice = crate::updates::Release {
-                    version,
-                    url,
-                    published_at: None,
-                };
-                if self.update.as_ref() != Some(&notice) {
-                    let headline = crate::i18n::gettext(
-                        self.locale,
-                        "WhatsappBro {version} is available",
-                    )
-                    .replace("{version}", &notice.version);
-                    self.toast(headline.clone());
-                    if self.notified_update_version.as_deref() != Some(notice.version.as_str()) {
-                        self.notified_update_version = Some(notice.version.clone());
-                        let waker = self.waker.clone();
-                        crate::notify::show_update(
-                            headline,
-                            crate::i18n::gettext(
+            Event::UpdateChecked { result, manual } => {
+                self.update_checking = false;
+                match result {
+                    Ok(Some(notice)) => {
+                        let newly_discovered = self.notified_update_version.as_deref()
+                            != Some(notice.version.as_str());
+                        if self.update.as_ref() != Some(&notice) {
+                            let headline = crate::i18n::gettext(
                                 self.locale,
-                                "Download update",
+                                "WhatsappBro {version} is available",
                             )
-                            .into_owned(),
-                            self.settings.message_sound.clone(),
-                            std::sync::Arc::clone(&self.update_notification_clicked),
-                            move || waker.wake(),
-                        );
+                            .replace("{version}", &notice.version);
+                            self.toast(headline.clone());
+                            if newly_discovered {
+                                self.notified_update_version = Some(notice.version.clone());
+                                let waker = self.waker.clone();
+                                crate::notify::show_update(
+                                    headline,
+                                    crate::i18n::gettext(self.locale, "Download update")
+                                        .into_owned(),
+                                    self.settings.message_sound.clone(),
+                                    std::sync::Arc::clone(&self.update_notification_clicked),
+                                    move || waker.wake(),
+                                );
+                            }
+                        }
+                        self.update = Some(notice);
+                        if newly_discovered || manual {
+                            self.show_update = true;
+                            self.inspect_update();
+                        }
+                    }
+                    Ok(None) => {
+                        self.update = None;
+                        if manual {
+                            let message = crate::i18n::gettext(
+                                self.locale,
+                                "WhatsappBro {version} is up to date",
+                            )
+                            .replace("{version}", env!("CARGO_PKG_VERSION"));
+                            self.toast(message);
+                        }
+                    }
+                    Err(error) => {
+                        if manual {
+                            self.toast_error(
+                                crate::i18n::gettext(
+                                    self.locale,
+                                    "Could not check for updates: {error}",
+                                )
+                                .replace("{error}", &error),
+                            );
+                        }
                     }
                 }
-                self.update = Some(notice);
             }
             Event::UpdateSupport(result) => {
                 self.update_support = Some(result);
@@ -7220,12 +7247,14 @@ impl App {
         });
         if self.settings.check_for_updates
             && !self.backend.is_offline()
+            && !self.update_checking
             && self
                 .last_update_check
                 .is_none_or(|at| at.elapsed() >= crate::updates::CHECK_INTERVAL)
         {
             self.last_update_check = Some(now);
-            self.backend.send(Command::CheckForUpdates);
+            self.update_checking = true;
+            self.backend.send(Command::CheckForUpdates { manual: false });
         }
         self.maybe_download_update();
         if self.settings_dirty && self.last_settings_save.elapsed() > Duration::from_secs(2) {
@@ -9988,6 +10017,13 @@ impl App {
                     self.chat_search_month = day;
                 }
                 self.request_chat_search();
+            }
+            Action::CheckForUpdates => {
+                if !self.update_checking && !self.backend.is_offline() {
+                    self.update_checking = true;
+                    self.last_update_check = Some(Instant::now());
+                    self.backend.send(Command::CheckForUpdates { manual: true });
+                }
             }
             Action::ShowUpdate => {
                 self.show_update = self.update.is_some();
@@ -19614,6 +19650,98 @@ mod tests {
         app.apply(Action::InstallUpdate, &ctx);
         assert!(matches!(app.update_download, DownloadState::Installing));
         assert!(!app.quit_requested, "wait for the helper before closing");
+    }
+
+    #[test]
+    fn github_update_opens_popup_automatically_once_per_version() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let release = crate::updates::Release {
+            version: "99.0.0".into(),
+            url: "https://github.com/Yuu5758/whatsappbro/releases/tag/v99.0.0".into(),
+            published_at: None,
+        };
+        app.update_checking = true;
+        app.apply_backend_event(
+            Event::UpdateChecked {
+                result: Ok(Some(release.clone())),
+                manual: false,
+            },
+            true,
+        );
+        assert!(!app.update_checking);
+        assert_eq!(app.update.as_ref(), Some(&release));
+        assert!(app.show_update, "a newly discovered release opens the update popup");
+        assert!(app.update_inspecting, "opening the popup inspects installation support");
+
+        app.apply(Action::CloseUpdate, &ctx);
+        assert!(!app.show_update);
+
+        // A later automatic check for the same version must not re-open the closed popup.
+        app.apply_backend_event(
+            Event::UpdateChecked {
+                result: Ok(Some(release.clone())),
+                manual: false,
+            },
+            true,
+        );
+        assert!(!app.show_update);
+
+        // A manual check for the same version re-opens the popup on demand.
+        app.apply_backend_event(
+            Event::UpdateChecked {
+                result: Ok(Some(release)),
+                manual: true,
+            },
+            true,
+        );
+        assert!(app.show_update);
+    }
+
+    #[test]
+    fn manual_update_check_reports_up_to_date_and_errors() {
+        let mut app = app();
+        app.update_checking = true;
+        app.apply_backend_event(
+            Event::UpdateChecked {
+                result: Ok(None),
+                manual: false,
+            },
+            true,
+        );
+        assert!(!app.update_checking);
+        assert!(!app.show_update);
+        assert!(app.toasts.is_empty(), "automatic up-to-date check stays silent");
+
+        app.apply_backend_event(
+            Event::UpdateChecked {
+                result: Ok(None),
+                manual: true,
+            },
+            true,
+        );
+        assert_eq!(app.toasts.len(), 1);
+        assert_eq!(app.toasts[0].kind, ToastKind::Info);
+
+        app.toasts.clear();
+        app.apply_backend_event(
+            Event::UpdateChecked {
+                result: Err("network offline".into()),
+                manual: false,
+            },
+            true,
+        );
+        assert!(app.toasts.is_empty(), "automatic check failure stays silent");
+
+        app.apply_backend_event(
+            Event::UpdateChecked {
+                result: Err("network offline".into()),
+                manual: true,
+            },
+            true,
+        );
+        assert_eq!(app.toasts.len(), 1);
+        assert_eq!(app.toasts[0].kind, ToastKind::Error);
     }
 
     #[test]

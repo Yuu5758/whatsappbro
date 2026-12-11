@@ -68,6 +68,7 @@ jobs:
             cp "target/${{ matrix.target }}/release/whatsappbro" "dist/$name/"
           fi
           cp README.md "dist/$name/"
+          printf 'whatsappbro-portable-v1\n' > "dist/$name/whatsappbro-portable.txt"
           cd dist
           if [ "${{ runner.os }}" = "Windows" ]; then
             7z a "$name.zip" "$name"
@@ -195,7 +196,9 @@ jobs:
       - name: Generate SHA-256 checksums
         run: |
           cd dist
-          sha256sum * > SHA256SUMS.txt
+          rm -f checksums.txt SHA256SUMS.txt
+          sha256sum * > checksums.txt
+          cp checksums.txt SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

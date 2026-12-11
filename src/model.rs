@@ -3475,6 +3475,7 @@ pub enum Action {
     GoToReplied(String),
     /// Updates chat-list search text.
     Search(String),
+    CheckForUpdates,
     ShowUpdate,
     CloseUpdate,
     DownloadUpdate,

@@ -210,7 +210,9 @@ impl Default for HappyEyeballsTransportFactory {
 
 #[whatsapp_rust::async_trait]
 impl TransportFactory for HappyEyeballsTransportFactory {
-    async fn create_transport(&self) -> Result<Link, anyhow::Error> {
+    async fn create_transport(
+        &self,
+    ) -> Result<Link, Box<dyn std::error::Error + Send + Sync>> {
         let uri: http::Uri = self.url.parse()?;
         let host = uri.host().unwrap_or("web.whatsapp.com").to_owned();
         let port = uri.port_u16().unwrap_or(443);
@@ -223,12 +225,14 @@ impl TransportFactory for HappyEyeballsTransportFactory {
                 .collect(),
         );
         if addrs.is_empty() {
-            anyhow::bail!("{host} resolved to no address");
+            return Err(anyhow::anyhow!("{host} resolved to no address").into());
         }
         let (stream, addr) = dial(addrs)
             .await
             .map_err(|error| anyhow::anyhow!("Could not reach {host}: {error}"))?;
-        websocket(&self.connector, uri, &host, stream, &format!("to {addr}")).await
+        websocket(&self.connector, uri, &host, stream, &format!("to {addr}"))
+            .await
+            .map_err(Into::into)
     }
 }
 
@@ -251,8 +255,17 @@ pub async fn websocket(
     stream: TcpStream,
     via: &str,
 ) -> Result<Link, anyhow::Error> {
-    let stream = connector
-        .get_or_init(default_tls_connector)
+    let tls = if let Some(existing) = connector.get() {
+        existing
+    } else {
+        let built = default_tls_connector().map_err(|error| {
+            log::warn!("TLS {via} init failed: {error}");
+            anyhow::anyhow!("TLS {via} init failed: {error}")
+        })?;
+        let _ = connector.set(built);
+        connector.get().expect("TLS connector initialized")
+    };
+    let stream = tls
         .wrap(host, stream)
         .await
         .map_err(|error| {
@@ -362,5 +375,10 @@ mod tests {
         assert!(message.contains(&first.to_string()), "{message}");
         assert!(message.contains(&second.to_string()), "{message}");
         assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
+    }
+
+    #[test]
+    fn default_tls_connector_has_crypto_provider() {
+        default_tls_connector().expect("whatsapp-rust TLS transport needs a rustls crypto provider");
     }
 }
