@@ -14,14 +14,15 @@ use eframe::glow::{self, HasContext};
 
 use crate::theme::Palette;
 
-/// How much smaller the blurred copy is than the region.
-const DOWNSCALE: i32 = 2;
-/// Horizontal and vertical passes over the small copy. Two 9-tap passes give a
-/// creamy macOS toolbar/popover blur without banding.
+/// How much smaller the blurred copy is than the region. Downscaling by 4
+/// with two 9-tap passes gives a creamy macOS Liquid Glass blur at less than
+/// half the GPU pixel and FBO cost during fast scrolling.
+const DOWNSCALE: i32 = 4;
+/// Horizontal and vertical passes over the small copy.
 const PASSES: usize = 2;
-/// How much more saturated the blur is than what it covers, as glass that
-/// gathers the colours behind it.
-const SATURATION: f32 = 1.36;
+/// How much more saturated the blur is than what it covers, as Apple's
+/// Liquid Glass gathers and amplifies the colours behind it.
+const SATURATION: f32 = 1.62;
 /// Texture capacity step in pixels, avoiding per-frame `glTexImage2D` churn.
 const CAPACITY_STEP: i32 = 64;
 
@@ -83,25 +84,69 @@ pub fn rounded(rect: egui::Rect, radius: f32) -> egui::Shape {
     frost_callback(rect, 0.0, radius.max(0.0))
 }
 
-/// Complete macOS frosted-glass surface: real OpenGL backdrop blur, translucent
-/// tint fill, subtle top specular light, and crisp inner glass border.
+/// Complete Apple macOS Liquid Glass surface: soft elevation drop shadow, real
+/// OpenGL backdrop blur with optical rim refraction & directional specular rim,
+/// translucent tint fill, and crisp outer hairline edge.
 pub fn surface(
     palette: &Palette,
     rect: egui::Rect,
     radius: f32,
     fill: egui::Color32,
 ) -> egui::Shape {
+    surface_faded(palette, rect, radius, fill, 1.0)
+}
+
+/// Like [`surface`], smoothly scaling shadow, tint, and rim opacity by
+/// `opacity` (`0.0..=1.0`) for butter-smooth modal and popover fade transitions.
+pub fn surface_faded(
+    palette: &Palette,
+    rect: egui::Rect,
+    radius: f32,
+    fill: egui::Color32,
+    opacity: f32,
+) -> egui::Shape {
+    let alpha = opacity.clamp(0.0, 1.0);
+    if alpha <= 0.005 {
+        return egui::Shape::Noop;
+    }
     let corner = egui::CornerRadius::from(radius);
-    egui::Shape::Vec(vec![
-        rounded(rect, radius),
-        egui::Shape::rect_filled(rect, corner, fill),
-        egui::Shape::rect_stroke(
-            rect,
-            corner,
-            palette.glass_border(),
-            egui::StrokeKind::Inside,
-        ),
-    ])
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 4],
+        blur: 14,
+        spread: 0,
+        color: if palette.dark {
+            egui::Color32::from_black_alpha((115.0 * alpha).round() as u8)
+        } else {
+            egui::Color32::from_black_alpha((36.0 * alpha).round() as u8)
+        },
+    };
+    let rim = if palette.dark {
+        egui::Stroke::new(
+            1.0,
+            egui::Color32::from_white_alpha((44.0 * alpha).round() as u8),
+        )
+    } else {
+        egui::Stroke::new(
+            1.0,
+            egui::Color32::from_black_alpha((22.0 * alpha).round() as u8),
+        )
+    };
+    let mut shapes = vec![shadow.as_shape(rect, corner).into()];
+    if alpha > 0.22 {
+        shapes.push(rounded(rect, radius));
+    }
+    shapes.push(egui::Shape::rect_filled(
+        rect,
+        corner,
+        fill.gamma_multiply(alpha),
+    ));
+    shapes.push(egui::Shape::rect_stroke(
+        rect,
+        corner,
+        rim,
+        egui::StrokeKind::Inside,
+    ));
+    egui::Shape::Vec(shapes)
 }
 
 fn frost_callback(rect: egui::Rect, fade: f32, radius: f32) -> egui::Shape {
@@ -146,9 +191,32 @@ fn bucket(value: i32) -> i32 {
 static GLASS: Mutex<Option<(Arc<glow::Context>, Option<Glass>)>> = Mutex::new(None);
 
 /// One full-size and two small render targets, and the two programs.
+struct BlurUniforms {
+    texture: Option<glow::UniformLocation>,
+    region: Option<glow::UniformLocation>,
+    inv_cap: Option<glow::UniformLocation>,
+    dir: Option<glow::UniformLocation>,
+}
+
+struct ComposeUniforms {
+    sharp: Option<glow::UniformLocation>,
+    blur: Option<glow::UniformLocation>,
+    clip_size: Option<glow::UniformLocation>,
+    offset: Option<glow::UniformLocation>,
+    full_size: Option<glow::UniformLocation>,
+    sharp_inv_cap: Option<glow::UniformLocation>,
+    blur_region: Option<glow::UniformLocation>,
+    blur_inv_cap: Option<glow::UniformLocation>,
+    fade: Option<glow::UniformLocation>,
+    radius: Option<glow::UniformLocation>,
+    saturation: Option<glow::UniformLocation>,
+}
+
 struct Glass {
     blur: glow::Program,
+    blur_u: BlurUniforms,
     compose: glow::Program,
+    compose_u: ComposeUniforms,
     vao: glow::VertexArray,
     sharp: Target,
     small: [Target; 2],
@@ -213,23 +281,53 @@ void main() {
     vec2 sharp_px = clamp(local_px, vec2(0.5), max(u_clip_size - vec2(0.5), vec2(0.5)));
     vec4 sharp = texture(u_sharp, sharp_px * u_sharp_inv_cap);
 
-    vec2 blur_px = clamp(v_uv * u_blur_region, vec2(0.5), max(u_blur_region - vec2(0.5), vec2(0.5)));
-    vec4 blur = texture(u_blur, blur_px * u_blur_inv_cap);
-    float luma = dot(blur.rgb, vec3(0.2126, 0.7152, 0.0722));
-    // Colours are premultiplied, so they stay within their alpha.
-    blur.rgb = clamp(mix(vec3(luma), blur.rgb, u_saturation), 0.0, blur.a);
-
     vec2 full_px = u_offset + local_px;
     float full_y = full_px.y / max(u_full_size.y, 1.0);
     float frost = u_fade > 0.0 ? smoothstep(0.0, u_fade, full_y) : 1.0;
 
+    vec2 refract_offset = vec2(0.0);
+    float glass_light = 0.0;
     if (u_radius > 0.0) {
         float r = min(u_radius, min(u_full_size.x, u_full_size.y) * 0.5);
         vec2 half_size = u_full_size * 0.5;
-        vec2 q = abs(full_px - half_size) - (half_size - vec2(r));
-        float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+        vec2 p = full_px - half_size;
+        vec2 b = max(half_size - vec2(r), vec2(0.0));
+        vec2 d = abs(p) - b;
+        float outside = length(max(d, 0.0));
+        float inside = min(max(d.x, d.y), 0.0);
+        float dist = outside + inside - r;
         frost *= 1.0 - smoothstep(-0.75, 0.75, dist);
+
+        // Analytical outward unit normal of the rounded capsule for Liquid Glass optics.
+        vec2 q = max(d, 0.0);
+        vec2 sp = vec2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+        vec2 grad = (outside > 0.001)
+            ? (q / outside) * sp
+            : ((d.x > d.y) ? vec2(sp.x, 0.0) : vec2(0.0, sp.y));
+
+        // Subtle curved-edge lens refraction near the glass perimeter.
+        float rim_zone = smoothstep(-9.0, 0.0, dist);
+        refract_offset = -grad * rim_zone * 2.2;
+
+        // Directional Apple macOS 26 Liquid Glass specular rim (top-left + bottom-right caustics)
+        // plus soft upper-dome gloss sheen.
+        vec2 l1 = normalize(vec2(-0.55, 0.835));
+        vec2 l2 = normalize(vec2(0.55, -0.835));
+        float rim_band = exp(-abs(dist + 1.0) * 1.05);
+        float spec = pow(max(dot(grad, l1), 0.0), 1.55) * 0.36
+            + pow(max(dot(grad, l2), 0.0), 2.1) * 0.18
+            + 0.06;
+        float dome = smoothstep(0.45, 1.0, full_y) * 0.065;
+        glass_light = spec * rim_band + dome;
     }
+
+    vec2 blur_px = clamp(v_uv * u_blur_region + refract_offset, vec2(0.5), max(u_blur_region - vec2(0.5), vec2(0.5)));
+    vec4 blur = texture(u_blur, blur_px * u_blur_inv_cap);
+    float luma = dot(blur.rgb, vec3(0.2126, 0.7152, 0.0722));
+    // Colours are premultiplied, so they stay within their alpha.
+    blur.rgb = clamp(mix(vec3(luma), blur.rgb, u_saturation), 0.0, blur.a);
+    blur.rgb = clamp(blur.rgb + vec3(glass_light * blur.a), 0.0, blur.a);
+
     o_color = mix(sharp, blur, frost);
 }
 ";
@@ -247,10 +345,31 @@ impl Glass {
         unsafe {
             let blur = program(gl, header, BLUR)?;
             let compose = program(gl, header, COMPOSE)?;
+            let blur_u = BlurUniforms {
+                texture: gl.get_uniform_location(blur, "u_texture"),
+                region: gl.get_uniform_location(blur, "u_region"),
+                inv_cap: gl.get_uniform_location(blur, "u_inv_cap"),
+                dir: gl.get_uniform_location(blur, "u_dir"),
+            };
+            let compose_u = ComposeUniforms {
+                sharp: gl.get_uniform_location(compose, "u_sharp"),
+                blur: gl.get_uniform_location(compose, "u_blur"),
+                clip_size: gl.get_uniform_location(compose, "u_clip_size"),
+                offset: gl.get_uniform_location(compose, "u_offset"),
+                full_size: gl.get_uniform_location(compose, "u_full_size"),
+                sharp_inv_cap: gl.get_uniform_location(compose, "u_sharp_inv_cap"),
+                blur_region: gl.get_uniform_location(compose, "u_blur_region"),
+                blur_inv_cap: gl.get_uniform_location(compose, "u_blur_inv_cap"),
+                fade: gl.get_uniform_location(compose, "u_fade"),
+                radius: gl.get_uniform_location(compose, "u_radius"),
+                saturation: gl.get_uniform_location(compose, "u_saturation"),
+            };
             let vao = gl.create_vertex_array().ok()?;
             Some(Self {
                 blur,
+                blur_u,
                 compose,
+                compose_u,
                 vao,
                 sharp: Target::new(gl)?,
                 small: [Target::new(gl)?, Target::new(gl)?],
@@ -316,23 +435,24 @@ impl Glass {
             gl.bind_vertex_array(Some(self.vao));
             gl.use_program(Some(self.blur));
             gl.active_texture(glow::TEXTURE0);
-            let blur_loc = |name| gl.get_uniform_location(self.blur, name);
-            gl.uniform_1_i32(blur_loc("u_texture").as_ref(), 0);
+            gl.uniform_1_i32(self.blur_u.texture.as_ref(), 0);
             gl.uniform_2_f32(
-                blur_loc("u_region").as_ref(),
+                self.blur_u.region.as_ref(),
                 small.0 as f32,
                 small.1 as f32,
             );
-            let inv_cap_loc = blur_loc("u_inv_cap");
-            let dir_loc = blur_loc("u_dir");
             gl.viewport(0, 0, small.0, small.1);
             for _ in 0..PASSES {
                 for (from, to, direction) in [(0, 1, (1.0, 0.0)), (1, 0, (0.0, 1.0))] {
                     let cap = self.small[from].capacity;
                     gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.small[to].framebuffer));
                     gl.bind_texture(glow::TEXTURE_2D, Some(self.small[from].texture));
-                    gl.uniform_2_f32(inv_cap_loc.as_ref(), 1.0 / cap.0 as f32, 1.0 / cap.1 as f32);
-                    gl.uniform_2_f32(dir_loc.as_ref(), direction.0, direction.1);
+                    gl.uniform_2_f32(
+                        self.blur_u.inv_cap.as_ref(),
+                        1.0 / cap.0 as f32,
+                        1.0 / cap.1 as f32,
+                    );
+                    gl.uniform_2_f32(self.blur_u.dir.as_ref(), direction.0, direction.1);
                     gl.draw_arrays(glow::TRIANGLES, 0, 3);
                 }
             }
@@ -346,45 +466,44 @@ impl Glass {
             gl.bind_texture(glow::TEXTURE_2D, Some(self.sharp.texture));
             gl.active_texture(glow::TEXTURE1);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.small[0].texture));
-            let uniform = |name| gl.get_uniform_location(self.compose, name);
-            gl.uniform_1_i32(uniform("u_sharp").as_ref(), 0);
-            gl.uniform_1_i32(uniform("u_blur").as_ref(), 1);
+            gl.uniform_1_i32(self.compose_u.sharp.as_ref(), 0);
+            gl.uniform_1_i32(self.compose_u.blur.as_ref(), 1);
             gl.uniform_2_f32(
-                uniform("u_clip_size").as_ref(),
+                self.compose_u.clip_size.as_ref(),
                 area.w as f32,
                 area.h as f32,
             );
             gl.uniform_2_f32(
-                uniform("u_offset").as_ref(),
+                self.compose_u.offset.as_ref(),
                 area.offset_x as f32,
                 area.offset_y as f32,
             );
             gl.uniform_2_f32(
-                uniform("u_full_size").as_ref(),
+                self.compose_u.full_size.as_ref(),
                 area.full_w as f32,
                 area.full_h as f32,
             );
             gl.uniform_2_f32(
-                uniform("u_sharp_inv_cap").as_ref(),
+                self.compose_u.sharp_inv_cap.as_ref(),
                 1.0 / self.sharp.capacity.0 as f32,
                 1.0 / self.sharp.capacity.1 as f32,
             );
             gl.uniform_2_f32(
-                uniform("u_blur_region").as_ref(),
+                self.compose_u.blur_region.as_ref(),
                 small.0 as f32,
                 small.1 as f32,
             );
             gl.uniform_2_f32(
-                uniform("u_blur_inv_cap").as_ref(),
+                self.compose_u.blur_inv_cap.as_ref(),
                 1.0 / self.small[0].capacity.0 as f32,
                 1.0 / self.small[0].capacity.1 as f32,
             );
             gl.uniform_1_f32(
-                uniform("u_fade").as_ref(),
+                self.compose_u.fade.as_ref(),
                 fade as f32 / area.full_h.max(1) as f32,
             );
-            gl.uniform_1_f32(uniform("u_radius").as_ref(), radius);
-            gl.uniform_1_f32(uniform("u_saturation").as_ref(), SATURATION);
+            gl.uniform_1_f32(self.compose_u.radius.as_ref(), radius);
+            gl.uniform_1_f32(self.compose_u.saturation.as_ref(), SATURATION);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_texture(glow::TEXTURE_2D, None);
             gl.active_texture(glow::TEXTURE0);

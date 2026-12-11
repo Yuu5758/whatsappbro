@@ -22,24 +22,35 @@ const MAX_FRAMES: usize = 150;
 const IDLE: Duration = Duration::from_secs(20);
 /// A playing animation not drawn within this window has left the viewport.
 const VISIBLE: Duration = Duration::from_millis(500);
-/// Maximum concurrent decoders.
-const MAX_DECODERS: usize = 2;
+/// Maximum concurrent full-animation decoders.
+const MAX_DECODERS: usize = 4;
+/// Separate fast-lane pool for 1-frame posters so first frames never wait
+/// behind multi-second full animation decodes.
+const MAX_POSTER_DECODERS: usize = 8;
 /// Bound source pixels before either poster decoder allocates its full canvas.
 const MAX_IMAGE_SIDE: u32 = 4096;
 /// Encoded sources and each image decoder use at most this allocation allowance.
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Global texture-frame budget. Least-recently-used animations are removed first.
-const MAX_RESIDENT_FRAMES: usize = 450;
+const MAX_RESIDENT_FRAMES: usize = 1200;
 
 static DECODING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static POSTER_DECODING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Guard for one decoder slot.
-struct DecodeSlot;
+struct DecodeSlot {
+    poster: bool,
+}
 
 impl Drop for DecodeSlot {
     fn drop(&mut self) {
-        DECODING.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        let counter = if self.poster {
+            &POSTER_DECODING
+        } else {
+            &DECODING
+        };
+        counter.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
     }
 }
 
@@ -161,9 +172,30 @@ fn frame_inner(
     let ctx = ui.ctx();
     let cache = cache_for(ctx, scope);
     let inbox = inbox_for(ctx, scope);
-    // Upload decoded frames on the UI thread.
-    let arrived: Vec<Delivery> =
-        std::mem::take(&mut *inbox.0.lock().unwrap_or_else(|p| p.into_inner()));
+    // Upload decoded frames on the UI thread. Deliver every 1-frame poster at
+    // once so stickers never stall on a placeholder, and pace full multi-frame
+    // texture uploads to at most one animation per frame to prevent GPU hitches.
+    let arrived: Vec<Delivery> = {
+        let mut queue = inbox.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mut take = Vec::with_capacity(queue.len());
+        let mut defer = Vec::new();
+        let mut full_taken = false;
+        for item in queue.drain(..) {
+            if item.2 && full_taken {
+                defer.push(item);
+            } else {
+                if item.2 {
+                    full_taken = true;
+                }
+                take.push(item);
+            }
+        }
+        if !defer.is_empty() {
+            *queue = defer;
+            ctx.request_repaint();
+        }
+        take
+    };
     let mut animations = cache.0.lock().unwrap_or_else(|p| p.into_inner());
     let uploaded = !arrived.is_empty();
     for (arrived_path, decoded, complete) in arrived {
@@ -306,7 +338,11 @@ fn frame_inner(
         }
         Some(Entry::Decoding) => Frame::Pending,
         Some(Entry::Failed) => Frame::Unavailable,
-        None => match start_decode(ctx, &inbox, path, animate) {
+        // Always decode a 1-frame poster first on the fast lane so stickers
+        // appear on screen within milliseconds instead of showing a blank box
+        // while 150 frames decode; the Ready arm above immediately upgrades
+        // visible animated entries to full playback in the background.
+        None => match start_decode(ctx, &inbox, path, false) {
             Start::Started => {
                 animations
                     .entries
@@ -315,7 +351,7 @@ fn frame_inner(
             }
             Start::Busy => {
                 // Retry shortly when all decoder slots are busy.
-                ctx.request_repaint_after(Duration::from_millis(150));
+                ctx.request_repaint_after(Duration::from_millis(60));
                 Frame::Pending
             }
             Start::Failed => {
@@ -371,11 +407,17 @@ enum Start {
 /// Decodes `path` on a thread, every frame when `all` and otherwise only the
 /// poster, and delivers the result to `inbox`.
 fn start_decode(ctx: &egui::Context, inbox: &Inbox, path: &Path, all: bool) -> Start {
-    if DECODING.load(std::sync::atomic::Ordering::Acquire) >= MAX_DECODERS {
+    let poster = !all;
+    let (counter, max_slots) = if poster {
+        (&POSTER_DECODING, MAX_POSTER_DECODERS)
+    } else {
+        (&DECODING, MAX_DECODERS)
+    };
+    if counter.load(std::sync::atomic::Ordering::Acquire) >= max_slots {
         return Start::Busy;
     }
-    DECODING.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    let slot = DecodeSlot;
+    counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let slot = DecodeSlot { poster };
     let file = path.to_path_buf();
     let ctx = ctx.clone();
     let inbox = inbox.clone();
@@ -537,19 +579,18 @@ fn decode_webp(path: &Path, limit: usize) -> Option<Decoded> {
     let (width, height) = decoder.dimensions();
     let mut decoded = Vec::new();
     let mut previous = 0i64;
-    // A second frame tells an animation from a still, even for a poster.
-    for frame in decoder.into_iter().take(limit.max(2)) {
-        let image = image::RgbaImage::from_raw(width, height, frame.data().to_vec())?;
+    // When the VP8X header already declares animation, a poster only needs
+    // frame 0; otherwise probe a second frame to distinguish animation from still.
+    let take_count = if limit == 1 && announced {
+        1
+    } else {
+        limit.max(2)
+    };
+    for frame in decoder.into_iter().take(take_count) {
         let delay = (i64::from(frame.timestamp()) - previous).max(20) as u64;
         previous = i64::from(frame.timestamp());
-        let image = if limit == 1 && (width > MAX_WIDTH || height > MAX_WIDTH) {
-            image::DynamicImage::ImageRgba8(image)
-                .thumbnail(MAX_WIDTH, MAX_WIDTH)
-                .to_rgba8()
-        } else {
-            image
-        };
-        decoded.push((to_color_image(&image), Duration::from_millis(delay)));
+        let color = rgba_to_color_image(width, height, frame.data(), limit == 1)?;
+        decoded.push((color, Duration::from_millis(delay)));
     }
     // A single frame is a still for the static-image path, unless the file
     // announces an animation: callers draw such a file only through this
@@ -561,22 +602,88 @@ fn decode_webp(path: &Path, limit: usize) -> Option<Decoded> {
     Some(Decoded { frames: decoded })
 }
 
+/// Fast zero-clone RGBA-to-ColorImage conversion with a tight 2×2 box-average
+/// path for standard 512×512 WhatsApp stickers (`512×512 -> 256×256`).
+fn rgba_to_color_image(width: u32, height: u32, raw: &[u8], bound_both: bool) -> Option<ColorImage> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+    if raw.len() < expected {
+        return None;
+    }
+    let needs_scale = if bound_both {
+        width > MAX_WIDTH || height > MAX_WIDTH
+    } else {
+        width > MAX_WIDTH
+    };
+    if !needs_scale {
+        return Some(ColorImage::from_rgba_unmultiplied(
+            [width as usize, height as usize],
+            &raw[..expected],
+        ));
+    }
+    // Exact 2×2 box-average downsample when halving fits within `MAX_WIDTH`
+    // (covers every standard 512×512 WhatsApp sticker, ~25× faster than resize).
+    let half_w = (width / 2).max(1);
+    let half_h = (height / 2).max(1);
+    if half_w <= MAX_WIDTH && (!bound_both || half_h <= MAX_WIDTH) {
+        let w = width as usize;
+        let out_w = half_w as usize;
+        let out_h = half_h as usize;
+        let mut out = vec![0u8; out_w * out_h * 4];
+        for y in 0..out_h {
+            let row0 = (y * 2) * w * 4;
+            let row1 = (y * 2 + 1).min(height as usize - 1) * w * 4;
+            let dst_row = y * out_w * 4;
+            for x in 0..out_w {
+                let x0 = x * 2 * 4;
+                let x1 = (x * 2 + 1).min(w - 1) * 4;
+                let i00 = row0 + x0;
+                let i10 = row0 + x1;
+                let i01 = row1 + x0;
+                let i11 = row1 + x1;
+                let d = dst_row + x * 4;
+                for c in 0..4 {
+                    let sum = u32::from(raw[i00 + c])
+                        + u32::from(raw[i10 + c])
+                        + u32::from(raw[i01 + c])
+                        + u32::from(raw[i11 + c]);
+                    out[d + c] = ((sum + 2) >> 2) as u8;
+                }
+            }
+        }
+        return Some(ColorImage::from_rgba_unmultiplied([out_w, out_h], &out));
+    }
+    let image = image::RgbaImage::from_raw(width, height, raw[..expected].to_vec())?;
+    let image = if bound_both {
+        image::DynamicImage::ImageRgba8(image)
+            .thumbnail(MAX_WIDTH, MAX_WIDTH)
+            .to_rgba8()
+    } else {
+        image
+    };
+    Some(to_color_image(&image))
+}
+
 fn to_color_image(image: &image::RgbaImage) -> ColorImage {
-    let image = if image.width() > MAX_WIDTH {
+    if image.width() > MAX_WIDTH {
         let height = (image.height() * MAX_WIDTH / image.width()).max(1);
-        image::imageops::resize(
+        let resized = image::imageops::resize(
             image,
             MAX_WIDTH,
             height,
             image::imageops::FilterType::Triangle,
+        );
+        ColorImage::from_rgba_unmultiplied(
+            [resized.width() as usize, resized.height() as usize],
+            resized.as_raw(),
         )
     } else {
-        image.clone()
-    };
-    ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        image.as_raw(),
-    )
+        ColorImage::from_rgba_unmultiplied(
+            [image.width() as usize, image.height() as usize],
+            image.as_raw(),
+        )
+    }
 }
 
 /// Decodes MP4 to scaled RGBA frames with `ffmpeg`.

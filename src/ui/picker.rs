@@ -18,12 +18,12 @@ use crate::theme::{self, Icon, Palette};
 use super::conversation;
 use super::widgets;
 
-const WIDTH: f32 = 420.0;
-const HEIGHT: f32 = 400.0;
+const WIDTH: f32 = 432.0;
+const HEIGHT: f32 = 410.0;
 /// Frame inner margin on each side. Placement uses the outer size.
 const FRAME_MARGIN: i8 = 10;
 /// Minimum emoji cell width. Columns expand to fill the grid.
-const CELL: f32 = 40.0;
+const CELL: f32 = 38.0;
 
 /// An emoji-grid heading or row.
 enum Row {
@@ -77,33 +77,40 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         reaction_picker(app, ctx);
         return;
     }
+    let fade_id = area_id().with("fade");
     let Some(tab) = app.picker else {
+        let _ = crate::motion::fade(ctx, fade_id, false, 0.18, 0.12);
         return;
     };
     let palette = app.palette;
     let Some(anchor) = app.picker_anchor else {
+        let _ = crate::motion::fade(ctx, fade_id, false, 0.18, 0.12);
         return;
     };
+    let fade = crate::motion::fade(ctx, fade_id, true, 0.18, 0.12);
+    let glide = (1.0 - fade) * 8.0;
     let screen = ctx.content_rect();
-    let x = anchor
-        .left()
-        .clamp(screen.left() + 8.0, (screen.right() - WIDTH - 8.0).max(8.0));
-    let y = (anchor.top() - HEIGHT - 10.0).max(screen.top() + 8.0);
+    let outer_w = WIDTH + f32::from(FRAME_MARGIN) * 2.0;
+    let outer_h = HEIGHT + f32::from(FRAME_MARGIN) * 2.0;
+    let x = (anchor.right() - outer_w)
+        .clamp(screen.left() + 8.0, (screen.right() - outer_w - 8.0).max(8.0));
+    let y = (anchor.top() - outer_h - 10.0 + glide).max(screen.top() + 8.0);
     let area = egui::Area::new(area_id())
         .fixed_pos(pos2(x, y))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            Frame::new()
-                .fill(palette.overlay)
-                .stroke(Stroke::new(1.0, palette.outline))
-                .corner_radius(CornerRadius::same(theme::RADIUS + 4))
-                .inner_margin(Margin::same(10))
-                .shadow(palette.float_shadow())
+            ui.multiply_opacity(fade);
+            let bg_slot = ui.painter().add(egui::Shape::Noop);
+            let framed = Frame::new()
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(16))
+                .inner_margin(Margin::same(FRAME_MARGIN))
                 .show(ui, |ui| {
                     ui.set_width(WIDTH);
                     ui.set_height(HEIGHT);
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    let body_height = HEIGHT - 44.0;
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    let body_height = HEIGHT - 46.0;
                     ui.allocate_ui_with_layout(
                         vec2(WIDTH, body_height),
                         egui::Layout::top_down(egui::Align::Min),
@@ -113,11 +120,24 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                             PickerTab::Stickers => sticker_tab(app, ui, &palette),
                         },
                     );
-                    // Keep the tabs at the bottom when content is short.
+                    // Bottom segmented [ Emoji | GIF | Sticker ] pill.
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                         tabs(app, ui, &palette, tab);
                     });
                 });
+            let rect = framed.response.rect;
+            if rect.is_positive() {
+                ui.painter().set(
+                    bg_slot,
+                    super::glass::surface_faded(
+                        &palette,
+                        rect,
+                        16.0,
+                        palette.glass_popup(),
+                        fade,
+                    ),
+                );
+            }
         });
     // Close on outside clicks, except on the toggle button, a sticker menu, or
     // a dialog the picker opened.
@@ -136,32 +156,179 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+/// Floating Liquid Glass emoji picker modal for the full-screen Status Viewer.
+/// Rendered on [`egui::Order::Tooltip`] so it always sits cleanly above the
+/// Status Viewer's foreground modal. Returns `(picked_emoji, should_close)`.
+pub fn show_status_emoji_picker(
+    app: &mut App,
+    ctx: &egui::Context,
+    open: bool,
+    anchor: Rect,
+) -> (Option<String>, bool) {
+    let fade_id = egui::Id::new("status-emoji-picker-fade");
+    let fade = crate::motion::fade(ctx, fade_id, open, 0.18, 0.12);
+    if !open && fade <= 0.005 {
+        return (None, false);
+    }
+    if open && app.picker_recent.is_none() {
+        app.picker_recent = Some(app.settings.recent_emoji.clone());
+    }
+    let palette = app.palette;
+    let glide = (1.0 - fade) * 8.0;
+    let screen = ctx.content_rect();
+    let outer_w = WIDTH + f32::from(FRAME_MARGIN) * 2.0;
+    let outer_h = HEIGHT + f32::from(FRAME_MARGIN) * 2.0;
+    let x = anchor
+        .left()
+        .clamp(screen.left() + 8.0, (screen.right() - outer_w - 8.0).max(8.0));
+    let y = (anchor.top() - outer_h - 12.0 + glide).max(screen.top() + 8.0);
+    let mut picked = None;
+    let area = egui::Area::new(egui::Id::new("status-emoji-picker"))
+        .fixed_pos(pos2(x, y))
+        .order(egui::Order::Tooltip)
+        .show(ctx, |ui| {
+            ui.multiply_opacity(fade);
+            let bg_slot = ui.painter().add(egui::Shape::Noop);
+            let framed = Frame::new()
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(16))
+                .inner_margin(Margin::same(FRAME_MARGIN))
+                .show(ui, |ui| {
+                    ui.set_width(WIDTH);
+                    ui.set_height(HEIGHT);
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    let has_recent = app
+                        .picker_recent
+                        .as_ref()
+                        .unwrap_or(&app.settings.recent_emoji)
+                        .iter()
+                        .any(|emoji| emoji::lookup(emoji).is_some());
+                    category_tabs(
+                        app,
+                        ui,
+                        &palette,
+                        "status-emoji-grid",
+                        "Recent",
+                        has_recent,
+                    );
+                    let width = ui.available_width();
+                    let grid_height = ui.available_height().max(0.0);
+                    ui.allocate_ui_with_layout(
+                        vec2(width, grid_height),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            if open {
+                                picked = emoji_grid(
+                                    app,
+                                    ui,
+                                    &palette,
+                                    "status-emoji-search",
+                                    "status-emoji-grid",
+                                    "Recent",
+                                );
+                            }
+                        },
+                    );
+                });
+            let rect = framed.response.rect;
+            if rect.is_positive() {
+                ui.painter().set(
+                    bg_slot,
+                    super::glass::surface_faded(
+                        &palette,
+                        rect,
+                        16.0,
+                        palette.glass_popup(),
+                        fade,
+                    ),
+                );
+            }
+        });
+    let rect = area.response.rect;
+    let should_close = open
+        && ctx.input(|input| {
+            input.pointer.any_pressed()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| !rect.contains(pos) && !anchor.contains(pos))
+        });
+    (picked, should_close)
+}
+
 fn tabs(app: &mut App, ui: &mut egui::Ui, palette: &Palette, current: PickerTab) {
     let locale = app.locale;
     let emoji = gettext(locale, "Emoji");
     let gif = gettext(locale, "GIF");
     let stickers = gettext(locale, "Stickers");
-    ui.horizontal(|ui| {
-        let entries = [
-            (PickerTab::Emoji, Icon::Smile, emoji.as_ref()),
-            (PickerTab::Gifs, Icon::Gif, gif.as_ref()),
-            (PickerTab::Stickers, Icon::Sticker, stickers.as_ref()),
-        ];
-        let spacing = ui.spacing().item_spacing.x;
-        let total = entries
-            .iter()
-            .map(|(_, _, label)| theme::soft_button_width(ui, label, true))
-            .sum::<f32>()
-            + spacing * (entries.len() as f32 - 1.0);
-        ui.add_space((ui.available_width() - total).max(0.0) / 2.0);
-        for (tab, icon, label) in entries {
-            if theme::soft_button(ui, palette, Some(icon), label, tab == current).clicked()
-                && tab != current
-            {
-                app.actions.push(Action::TogglePicker(tab));
+    let entries = [
+        (PickerTab::Emoji, Icon::Smile, emoji.as_ref()),
+        (PickerTab::Gifs, Icon::Gif, gif.as_ref()),
+        (PickerTab::Stickers, Icon::Sticker, stickers.as_ref()),
+    ];
+    let seg_w = 58.0;
+    let pill_h = 34.0;
+    let pill_w = seg_w * entries.len() as f32;
+    let (row_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), pill_h), Sense::hover());
+    let pill_rect = Rect::from_center_size(row_rect.center(), vec2(pill_w, pill_h));
+    let radius = pill_h / 2.0;
+    ui.painter().rect_filled(pill_rect, radius, palette.panel);
+    ui.painter().rect_stroke(
+        pill_rect,
+        radius,
+        Stroke::new(1.0, palette.outline),
+        egui::StrokeKind::Inside,
+    );
+    for (idx, (tab, icon, label)) in entries.iter().enumerate() {
+        let seg = Rect::from_min_size(
+            pos2(pill_rect.left() + idx as f32 * seg_w, pill_rect.top()),
+            vec2(seg_w, pill_h),
+        );
+        let selected = *tab == current;
+        let response = ui
+            .interact(seg, ui.id().with(("picker-seg", idx)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(*label);
+        if ui.is_rect_visible(seg) {
+            let hover_t = crate::motion::hover(ui.ctx(), response.id.with("hover"), response.hovered());
+            if selected {
+                let inner = seg.shrink(3.0);
+                let active_fill = if palette.dark {
+                    palette.surface_active
+                } else {
+                    egui::Color32::from_rgb(0xea, 0xe8, 0xe6)
+                };
+                ui.painter()
+                    .rect_filled(inner, inner.height() / 2.0, active_fill);
+            } else if hover_t > 0.001 {
+                let inner = seg.shrink(3.0);
+                ui.painter().rect_filled(
+                    inner,
+                    inner.height() / 2.0,
+                    palette.surface_hover.gamma_multiply(hover_t),
+                );
             }
+            if idx > 0 {
+                ui.painter().line_segment(
+                    [
+                        pos2(seg.left(), pill_rect.top() + 8.0),
+                        pos2(seg.left(), pill_rect.bottom() - 8.0),
+                    ],
+                    Stroke::new(1.0, palette.outline),
+                );
+            }
+            let fg = if selected {
+                palette.text
+            } else {
+                theme::blend(palette.secondary, palette.text, hover_t)
+            };
+            theme::paint_icon(ui, *icon, seg, 19.0, fg);
         }
-    });
+        if response.clicked() && *tab != current {
+            app.actions.push(Action::TogglePicker(*tab));
+        }
+    }
 }
 
 fn search_box(
@@ -395,8 +562,17 @@ fn move_emoji_selection(selected: usize, count: usize, columns: usize, key: Key)
 }
 
 fn emoji_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
+    let has_recent = app
+        .picker_recent
+        .as_ref()
+        .unwrap_or(&app.settings.recent_emoji)
+        .iter()
+        .any(|emoji| emoji::lookup(emoji).is_some());
+    // WhatsApp Web places the monochrome line-icon category bar at the top,
+    // right above the green-outlined search input and emoji grid.
+    category_tabs(app, ui, palette, "emoji-grid", "Recent", has_recent);
     let width = ui.available_width();
-    let grid_height = (ui.available_height() - 40.0).max(0.0);
+    let grid_height = ui.available_height().max(0.0);
     ui.allocate_ui_with_layout(
         vec2(width, grid_height),
         Layout::top_down(Align::Min),
@@ -408,13 +584,6 @@ fn emoji_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             }
         },
     );
-    let has_recent = app
-        .picker_recent
-        .as_ref()
-        .unwrap_or(&app.settings.recent_emoji)
-        .iter()
-        .any(|emoji| emoji::lookup(emoji).is_some());
-    category_tabs(app, ui, palette, "emoji-grid", "Recent", has_recent);
 }
 
 fn reaction_picker(app: &mut App, ctx: &egui::Context) {
@@ -469,7 +638,7 @@ fn reaction_picker(app: &mut App, ctx: &egui::Context) {
                     Frame::new()
                         .fill(palette.overlay)
                         .stroke(Stroke::new(1.0, palette.outline))
-                        .corner_radius(CornerRadius::same(theme::RADIUS + 4))
+                        .corner_radius(CornerRadius::same(16))
                         .inner_margin(Margin::same(FRAME_MARGIN))
                         .shadow(palette.float_shadow())
                         .show(ui, |ui| {
@@ -513,7 +682,20 @@ fn reaction_picker(app: &mut App, ctx: &egui::Context) {
                                 );
                                 line.paint(ui, rect.min, palette.secondary);
                             }
-                            let body_height = HEIGHT - 100.0;
+                            let has_recent = app
+                                .settings
+                                .reaction_emoji
+                                .iter()
+                                .any(|(emoji, _)| emoji::lookup(emoji).is_some());
+                            category_tabs(
+                                app,
+                                ui,
+                                &palette,
+                                "reaction-emoji-grid",
+                                "Frequently Used",
+                                has_recent,
+                            );
+                            let body_height = ui.available_height().max(0.0);
                             ui.allocate_ui_with_layout(
                                 vec2(width, body_height),
                                 Layout::top_down(Align::Min),
@@ -539,21 +721,6 @@ fn reaction_picker(app: &mut App, ctx: &egui::Context) {
                                     }
                                 },
                             );
-                            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                                let has_recent = app
-                                    .settings
-                                    .reaction_emoji
-                                    .iter()
-                                    .any(|(emoji, _)| emoji::lookup(emoji).is_some());
-                                category_tabs(
-                                    app,
-                                    ui,
-                                    &palette,
-                                    "reaction-emoji-grid",
-                                    "Frequently Used",
-                                    has_recent,
-                                );
-                            });
                         });
                 },
             );
@@ -571,6 +738,21 @@ fn reaction_picker(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+fn category_icon(group: Option<emojis::Group>) -> Icon {
+    match group {
+        None => Icon::Clock,
+        Some(emojis::Group::SmileysAndEmotion) => Icon::Smile,
+        Some(emojis::Group::PeopleAndBody) => Icon::CatPeople,
+        Some(emojis::Group::AnimalsAndNature) => Icon::CatNature,
+        Some(emojis::Group::FoodAndDrink) => Icon::CatFood,
+        Some(emojis::Group::TravelAndPlaces) => Icon::CatTravel,
+        Some(emojis::Group::Activities) => Icon::CatActivity,
+        Some(emojis::Group::Objects) => Icon::CatObjects,
+        Some(emojis::Group::Symbols) => Icon::CatSymbols,
+        Some(emojis::Group::Flags) => Icon::CatFlags,
+    }
+}
+
 fn category_tabs(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -583,40 +765,44 @@ fn category_tabs(
     let default = tabs.first().map(|(_, _, label)| *label);
     let current = visible_category(ui, grid_salt, &app.picker_search)
         .filter(|label| tabs.iter().any(|&(_, _, tab)| tab == *label));
-    let cell = ((ui.available_width() - 4.0) / tabs.len() as f32).clamp(24.0, 36.0);
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), cell),
+    let bar_h = 36.0;
+    let total_w = ui.available_width();
+    let cell = (total_w / tabs.len().max(1) as f32).clamp(24.0, 48.0);
+    let bar_resp = ui.allocate_ui_with_layout(
+        vec2(total_w, bar_h),
         Layout::left_to_right(Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let extra = (ui.available_width() - cell * tabs.len() as f32).max(0.0) / 2.0;
             ui.add_space(extra);
-            for &(_, glyph, label) in &tabs {
+            for &(group, _, label) in &tabs {
                 let selected = current == Some(label)
                     || (current.is_none()
                         && app.picker_search.is_empty()
                         && Some(label) == default);
-                let (rect, response) = ui.allocate_exact_size(vec2(cell, cell), Sense::click());
+                let (rect, response) = ui.allocate_exact_size(vec2(cell, bar_h), Sense::click());
                 if ui.is_rect_visible(rect) {
-                    if selected {
-                        ui.painter().rect_filled(
-                            rect.shrink(2.0),
-                            6.0,
-                            palette.accent.gamma_multiply(0.22),
+                    let hover_t =
+                        crate::motion::hover(ui.ctx(), response.id.with("hover"), response.hovered());
+                    if hover_t > 0.001 && !selected {
+                        ui.painter().circle_filled(
+                            rect.center(),
+                            15.0,
+                            palette.surface_hover.gamma_multiply(hover_t),
                         );
-                    } else if response.hovered() {
-                        ui.painter()
-                            .rect_filled(rect.shrink(2.0), 6.0, palette.surface_hover);
                     }
-                    let line =
-                        widgets::line(ui, glyph, theme::regular(16.0), palette.text, cell, 1);
-                    line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
+                    let tint = if selected {
+                        palette.text
+                    } else {
+                        theme::blend(palette.secondary, palette.text, hover_t)
+                    };
+                    theme::paint_icon(ui, category_icon(group), rect, 19.0, tint);
                     if selected {
-                        ui.painter().hline(
-                            rect.x_range().shrink(6.0),
-                            rect.bottom() - 3.0,
-                            Stroke::new(2.0, palette.accent),
+                        let bar = Rect::from_min_max(
+                            pos2(rect.left() + 8.0, rect.bottom() - 3.0),
+                            pos2(rect.right() - 8.0, rect.bottom()),
                         );
+                        ui.painter().rect_filled(bar, 1.5, palette.wa_brand());
                     }
                 }
                 if response
@@ -630,6 +816,12 @@ fn category_tabs(
                 }
             }
         },
+    );
+    let bottom_y = bar_resp.response.rect.bottom();
+    ui.painter().hline(
+        bar_resp.response.rect.x_range(),
+        bottom_y,
+        Stroke::new(1.0, palette.outline),
     );
 }
 
@@ -1339,10 +1531,12 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
         .filter(|pack| pack.local)
         .cloned()
         .collect();
+    let stickers_dir = (**app).dirs.saved_sticker_dir();
     let grid = GridContext {
         locale,
         animate: app.window_focused,
         local: &local,
+        stickers_dir: &stickers_dir,
     };
     let mut choices = StickerChoices::default();
     let mut delete_pack = None;
@@ -1700,10 +1894,12 @@ pub fn first_tile_id() -> egui::Id {
 /// What every sticker grid in the tab shares.
 struct GridContext<'a> {
     locale: crate::i18n::Locale,
-    /// Play animated stickers on hover.
+    /// Play animated stickers while visible.
     animate: bool,
     /// Local packs a sticker can be filed into.
     local: &'a [StickerPack],
+    /// Account sticker folder used to detect cached sound sticker tracks.
+    stickers_dir: &'a Path,
 }
 
 /// Sticker tiles. Click sends; right-click saves, removes, or files the tile
@@ -1739,7 +1935,8 @@ fn sticker_grid(
                     ui.ctx()
                         .data_mut(|data| data.insert_temp(first_tile_id(), rect));
                 }
-                paint_tile(ui, palette, path, rect, response.hovered(), animate);
+                let has_sound = tile_has_sound(grid.stickers_dir, path);
+                paint_tile(ui, palette, path, rect, response.hovered(), animate, has_sound);
                 egui::Popup::context_menu(&response)
                     .width(menu_width)
                     .frame(widgets::menu_frame(palette))
@@ -1788,8 +1985,18 @@ fn sticker_grid(
     }
 }
 
-/// Draws one sticker tile. Only visible animated stickers decode, and they
-/// keep a still first frame until the focused pointer hovers the tile.
+/// Whether a picker sticker tile has a cached sound track beside the store.
+fn tile_has_sound(stickers_dir: &Path, path: &Path) -> bool {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    stem.len() == 64
+        && stem.bytes().all(|b| b.is_ascii_hexdigit())
+        && crate::backend::sticker_store::sound_path(stickers_dir, stem).is_some()
+}
+
+/// Draws one sticker tile. Visible animated stickers play automatically while
+/// the window is active, and sound stickers display a small speaker badge.
 fn paint_tile(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -1797,6 +2004,7 @@ fn paint_tile(
     rect: Rect,
     hovered: bool,
     animate: bool,
+    has_sound: bool,
 ) {
     if !ui.is_rect_visible(rect) {
         return;
@@ -1807,7 +2015,7 @@ fn paint_tile(
     let shown = rect.shrink(4.0);
     let animated = moves(ui.ctx(), path);
     let played = animated
-        && match crate::animation::frame(ui, path, rect, animate && hovered) {
+        && match crate::animation::frame(ui, path, rect, animate) {
             crate::animation::Frame::Ready(texture) => {
                 let size = texture.size_vec2();
                 let scale = (shown.width() / size.x).min(shown.height() / size.y);
@@ -1830,6 +2038,23 @@ fn paint_tile(
             sticker_picture(ui, path, shown);
         }
     }
+    if has_sound {
+        let badge = Rect::from_min_size(
+            pos2(shown.right() - 18.0, shown.bottom() - 18.0),
+            Vec2::splat(18.0),
+        );
+        ui.painter().circle_filled(
+            badge.center(),
+            9.0,
+            egui::Color32::from_rgba_unmultiplied(18, 24, 28, 200),
+        );
+        ui.painter().circle_stroke(
+            badge.center(),
+            9.0,
+            Stroke::new(1.0, egui::Color32::from_white_alpha(64)),
+        );
+        theme::paint_icon(ui, Icon::Volume2, badge, 11.0, egui::Color32::WHITE);
+    }
 }
 
 /// Sticker tiles to look at, as in a shared pack before adding it.
@@ -1847,7 +2072,7 @@ pub fn sticker_preview_grid(
         ui.horizontal(|ui| {
             for path in row {
                 let (rect, response) = ui.allocate_exact_size(Vec2::splat(cell), Sense::hover());
-                paint_tile(ui, palette, path, rect, response.hovered(), animate);
+                paint_tile(ui, palette, path, rect, response.hovered(), animate, false);
             }
         });
     }

@@ -10,7 +10,7 @@
 </div>
 
 <p align="center">
-  <img src="assets/screenshot.png" alt="WhatsappBro dark mode workspace showing chat list, navigation rail, and inline image preview">
+  <img src="assets/screenshots/chat.jpg" alt="WhatsappBro dark mode workspace showing navigation rail, chat list, group conversation, and embedded music bar">
 </p>
 
 ## Overview
@@ -28,9 +28,17 @@
 
 - **Messaging & Media**
   - Text formatting, quoted replies, emoji picker, reactions, pinned messages, edits, and delete-for-me / delete-for-everyone sync.
-  - Full-bleed edge-to-edge photos and videos inside bubbles, motion photos, animated stickers, GIFs, documents, location sharing, interactive lists/buttons, and polls.
+  - Full-bleed edge-to-edge photos and videos inside bubbles with adaptive image-matched tails, motion photos, animated & sound stickers, GIFs, documents, location sharing, interactive lists/buttons, and polls.
   - Optimistic in-chat upload bubbles with live progress indicators when sending images, videos, or files.
   - Instant message search across conversations, plus voice messages with waveform playback and recording.
+- **Status / Story & Download Story**
+  - Dedicated **Updates** tab to view contacts' 24-hour status rings and post text, photo, or video status updates.
+  - Fullscreen story viewer with video autoplay, pause/mute controls, emoji reactions, inline replies, and one-click **Download** to save story photos and videos directly to your computer.
+- **Meta AI & Muse AI**
+  - Dedicated **Meta AI** sidebar tab unifying **Meta AI** and **Muse AI** personal assistants in one searchable list.
+  - Full support for Muse AI and Meta AI conversations, rich formatted responses, real assistant profiles/avatars, and media replies.
+- **Built-in Music Player**
+  - Integrated native music player right inside WhatsappBro with a compact mini-player bar while chatting and a full-screen now-playing view featuring album art and live synced lyrics.
 - **Voice & Video Calls**
   - 1:1 and group voice/video calls powered by `whatsapp-rust` VoIP with built-in WebRTC AEC3 software echo cancellation, noise suppression, and live camera capture.
 - **Organization & Multi-Account**
@@ -38,6 +46,28 @@
   - Filter tabs (`All`, `Unread`, `Private`, `Favorites`, `Groups`, `Channels`), starred messages, archived chats, locked chats, and optional app lock.
 - **Desktop Integration**
   - Native system notifications, system tray icon with unread badge counter, DPI-scaled Windows taskbar badge overlay, and configurable custom title bars.
+
+---
+
+## Screenshots
+
+### Meta AI & Muse AI
+
+| Meta AI | Muse AI |
+| :---: | :---: |
+| ![Meta AI](assets/screenshots/meta-ai.jpg) | ![Muse AI](assets/screenshots/muse-ai.jpg) |
+
+### Status (Story) & Download Story
+
+| Status Updates | Fullscreen Story Viewer & Download |
+| :---: | :---: |
+| ![Status Updates](assets/screenshots/status-updates.jpg) | ![Download Story](assets/screenshots/status-viewer-download.jpg) |
+
+### Built-in Music Player
+
+<p align="center">
+  <img src="assets/screenshots/music-player.jpg" alt="WhatsappBro built-in Music player with synced lyrics and translation">
+</p>
 
 ---
 

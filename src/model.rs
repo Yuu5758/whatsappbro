@@ -426,6 +426,11 @@ impl Chat {
         self.id.ends_with("@newsletter")
     }
 
+    /// A Meta AI, Muse AI, or other WhatsApp AI bot conversation.
+    pub fn is_bot(&self) -> bool {
+        is_bot_jid(&self.id)
+    }
+
     pub fn is_group(&self) -> bool {
         self.kind == ChatKind::Group
     }
@@ -825,6 +830,9 @@ pub enum Content {
     Sticker {
         media: Media,
         animated: bool,
+        /// Embedded sound track for WhatsApp sound stickers (`audioStickerMessage`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio: Option<StickerAudio>,
     },
     /// A WhatsApp sticker pack shared in a chat. Its stickers download when
     /// someone opens it.
@@ -991,6 +999,19 @@ impl CallStatus {
     pub fn is_bad(self) -> bool {
         !matches!(self, Self::Answered | Self::AnsweredElsewhere)
     }
+}
+
+/// Embedded audio track attached to a WhatsApp sound sticker (`audioStickerMessage`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StickerAudio {
+    #[serde(default)]
+    pub mime: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+    #[serde(skip)]
+    pub state: MediaState,
 }
 
 /// The kind of media a view-once message holds.
@@ -2062,10 +2083,77 @@ pub enum Page {
     Chats,
     /// Every call of the account, newest first.
     Calls,
+    /// 24-hour WhatsApp Status updates from us and our contacts.
+    Status,
     /// Embedded BitChord music player.
     Music,
+    /// Muse AI and Meta AI assistants available on this account.
+    Ai,
     Settings,
     Wallpaper,
+}
+
+/// Lifetime of a WhatsApp Status update (24 hours).
+pub const STATUS_LIFETIME_SECS: i64 = 24 * 60 * 60;
+
+/// One WhatsApp Status update (24-hour story) from us or a contact.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StatusItem {
+    pub id: String,
+    /// Canonical author JID (our own JID for "My status").
+    pub author: ChatId,
+    /// Push name carried by the status broadcast when available.
+    pub author_name: Option<String>,
+    pub from_me: bool,
+    /// Unix timestamp in seconds.
+    pub timestamp: i64,
+    pub content: Content,
+    /// ARGB background color (`0xAARRGGBB`) for text statuses.
+    pub background_argb: Option<u32>,
+    /// Protocol font enum value for text statuses.
+    pub font: Option<i32>,
+    /// Inline JPEG preview thumbnail before full media download.
+    pub thumbnail: Option<Vec<u8>>,
+    /// Whether this status has been viewed locally.
+    pub viewed: bool,
+}
+
+/// Synced WhatsApp Status privacy audience mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StatusPrivacyMode {
+    #[default]
+    Unknown,
+    Contacts,
+    AllowList,
+    DenyList,
+}
+
+/// Summary of the account's synced status privacy setting.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatusPrivacySummary {
+    pub mode: StatusPrivacyMode,
+    pub list_count: usize,
+}
+
+/// Whether `id` names a WhatsApp AI bot (Muse AI, Meta AI, or `@bot` persona).
+pub fn is_bot_jid(id: &str) -> bool {
+    id.ends_with("@bot")
+        || id == "13135550002@s.whatsapp.net"
+        || id == "13135550202@s.whatsapp.net"
+}
+
+/// One AI assistant returned by WhatsApp's WASS (Muse AI) or bot directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiBot {
+    pub jid: ChatId,
+    pub name: String,
+    pub description: Option<String>,
+    /// Server product label (e.g. `"Muse AI"`, `"Meta AI"`).
+    pub product: String,
+    pub persona_id: Option<String>,
+    pub avatar_url: Option<String>,
+    pub emoji: Option<String>,
+    pub is_muse: bool,
 }
 
 /// Which side of a call this account was on.
@@ -2802,6 +2890,54 @@ pub enum Action {
         name: String,
         dismiss_dialog: bool,
     },
+    /// Opens an AI bot chat (Muse AI / Meta AI), keeping the AI list beside it
+    /// on wide windows.
+    PickAiBot {
+        id: ChatId,
+        name: String,
+    },
+    /// Refreshes the Muse AI / Meta AI assistant directory from WhatsApp.
+    RefreshAiBots,
+    /// Marks a contact's status as viewed locally and sends a read receipt.
+    MarkStatusViewed {
+        author: ChatId,
+        id: String,
+    },
+    /// Downloads media (image/video) for an incoming status update.
+    DownloadStatusMedia {
+        id: String,
+    },
+    /// Posts a new text status update with the chosen color & font.
+    PostTextStatus {
+        text: String,
+        background_argb: u32,
+        font: i32,
+    },
+    /// Posts a photo or video status update from a local file path.
+    PostMediaStatus {
+        path: PathBuf,
+        caption: String,
+    },
+    /// Deletes (revokes) one of our own active status updates.
+    DeleteStatus {
+        id: String,
+    },
+    /// Replies to a contact's status (sends a DM quoting the status).
+    ReplyToStatus {
+        author: ChatId,
+        status_id: String,
+        text: String,
+    },
+    /// Starts inline auto-playback for a downloaded video status inside the
+    /// full-screen status viewer.
+    PlayStatusVideo {
+        id: String,
+        path: PathBuf,
+    },
+    /// Pauses or resumes the currently playing inline status video.
+    SetStatusVideoPaused(bool),
+    /// Stops any inline status video (when stepping away or closing the viewer).
+    StopStatusVideo,
     /// Puts a template in the named chat's composer without sending it, the
     /// way a share link's `text=` asks. Carries the chat it belongs to, since
     /// a chat the app refuses to open must not put its text in another one.
@@ -2915,6 +3051,11 @@ pub enum Action {
         chat: ChatId,
         message: String,
     },
+    /// Plays or stops a sound sticker's embedded audio, downloading it first if needed.
+    PlayStickerAudio {
+        chat: ChatId,
+        message: String,
+    },
     /// Plays or pauses a downloaded voice or audio message.
     PlayVoice {
         message: String,
@@ -2994,6 +3135,12 @@ pub enum Action {
     CloseImagePreview,
     /// Shows a downloaded sticker large, with a favorite toggle.
     PreviewSticker(PathBuf),
+    /// Opens a sound sticker large on its own and plays its embedded audio.
+    PreviewSoundSticker {
+        path: PathBuf,
+        chat: ChatId,
+        message: String,
+    },
     CloseStickerPreview,
     OpenFile(PathBuf),
     /// Opens WhatsappBro's log, or shows it in its folder when no application
@@ -4420,6 +4567,7 @@ mod tests {
                 Content::Sticker {
                     media: media(),
                     animated: false,
+                    audio: None,
                 },
             ),
             row(

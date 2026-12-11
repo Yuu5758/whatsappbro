@@ -1513,9 +1513,79 @@ pub fn show_sticker(app: &mut App, ctx: &egui::Context) {
                 let (rect, response) =
                     ui.allocate_exact_size(Vec2::splat(side), egui::Sense::CLICK);
                 paint_sticker(ui, &preview, rect, &palette);
-                if response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
+                let mut sound_clicked = false;
+                if let Some((chat, msg_id)) = preview.sound() {
+                    let key = super::conversation::sticker_audio_key(msg_id);
+                    let playing =
+                        app.player.current() == Some(key.as_str()) && app.player.is_playing();
+                    let downloading = app
+                        .conversations
+                        .get(chat)
+                        .and_then(|conv| conv.message(msg_id))
+                        .and_then(|msg| match &msg.content {
+                            crate::model::Content::Sticker { audio, .. } => audio.as_ref(),
+                            _ => None,
+                        })
+                        .is_some_and(|audio| {
+                            matches!(audio.state, crate::model::MediaState::Downloading)
+                        });
+                    let badge = Rect::from_min_size(
+                        egui::pos2(rect.right() - 42.0, rect.bottom() - 42.0),
+                        Vec2::splat(34.0),
+                    );
+                    let sound_resp = ui
+                        .interact(badge, ui.id().with("sticker-preview-sound"), egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let hover_t = crate::motion::hover(
+                        ui.ctx(),
+                        sound_resp.id.with("hover"),
+                        sound_resp.hovered(),
+                    );
+                    let fill = if playing {
+                        palette.accent
+                    } else {
+                        egui::Color32::from_rgba_unmultiplied(
+                            20,
+                            26,
+                            30,
+                            (185.0 + 40.0 * hover_t).round() as u8,
+                        )
+                    };
+                    let rim = if playing {
+                        egui::Color32::from_white_alpha(96)
+                    } else {
+                        egui::Color32::from_white_alpha((58.0 + 30.0 * hover_t).round() as u8)
+                    };
+                    ui.painter().circle_filled(badge.center(), 17.0, fill);
+                    ui.painter()
+                        .circle_stroke(badge.center(), 17.0, Stroke::new(1.0, rim));
+                    let icon_color = if playing {
+                        palette.on_accent
+                    } else {
+                        egui::Color32::WHITE
+                    };
+                    if downloading {
+                        theme::paint_spinner(ui, badge, 17.0, icon_color);
+                    } else {
+                        theme::paint_icon(ui, Icon::Volume2, badge, 17.0, icon_color);
+                    }
+                    let tip = if playing {
+                        "Stop sticker sound"
+                    } else {
+                        "Play sticker sound"
+                    };
+                    if sound_resp.on_hover_text(tip).clicked() {
+                        sound_clicked = true;
+                        app.actions.push(Action::PlayStickerAudio {
+                            chat: chat.to_owned(),
+                            message: msg_id.to_owned(),
+                        });
+                    }
+                }
+                if !sound_clicked
+                    && response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
                 {
                     app.actions.push(Action::CloseStickerPreview);
                 }

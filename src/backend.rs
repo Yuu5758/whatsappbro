@@ -373,6 +373,11 @@ pub enum Command {
         chat: ChatId,
         message: String,
     },
+    /// Downloads a sound sticker's embedded audio track into the cache.
+    DownloadStickerAudio {
+        chat: ChatId,
+        message: String,
+    },
     /// Requests a profile picture; `full` selects the info-dialog size.
     FetchAvatar {
         id: String,
@@ -578,6 +583,65 @@ pub enum Command {
     RefreshCallDevices,
     /// Reads the account's call entries for the Calls page.
     LoadCallLog,
+    /// Queries WhatsApp's WASS (Muse AI) and first-party bot directories.
+    LoadAiBots,
+    /// Worker-internal reply once [`Command::LoadAiBots`] finishes.
+    AiBotsLoaded {
+        bots: Vec<crate::model::AiBot>,
+        error: Option<String>,
+    },
+    /// Worker-internal reply once WASA root secrets have been synced from
+    /// `regular_high` AppState for Hatch / Muse AI chats.
+    WasaSecretsLoaded {
+        /// `(chat_jid, active_target_id, root_secret, epoch)`.
+        secrets: Vec<(ChatId, String, [u8; 32], i64)>,
+    },
+    /// Loads active (24-hour) WhatsApp Status updates from the archive.
+    LoadStatuses,
+    /// Marks one status viewed locally and sends a read receipt to WhatsApp.
+    MarkStatusViewed {
+        author: ChatId,
+        id: String,
+    },
+    /// Downloads media (photo or video) for an incoming status update.
+    DownloadStatusMedia {
+        id: String,
+    },
+    /// Worker-internal reply once a status media download finishes.
+    StatusMediaDownloaded {
+        id: String,
+        result: Result<PathBuf, String>,
+    },
+    /// Posts a new text status update to the account's status audience.
+    PostTextStatus {
+        text: String,
+        background_argb: u32,
+        font: i32,
+    },
+    /// Posts a new photo or video status update from disk.
+    PostMediaStatus {
+        path: PathBuf,
+        caption: String,
+    },
+    /// Worker-internal reply once a status post succeeds.
+    StatusPosted {
+        item: crate::model::StatusItem,
+        raw: Vec<u8>,
+    },
+    /// Worker-internal reply when a status post fails.
+    StatusPostFailed {
+        error: String,
+    },
+    /// Deletes (revokes) one of our own status updates.
+    DeleteStatus {
+        id: String,
+    },
+    /// Replies to a contact's status by sending a quoted DM to the author.
+    ReplyToStatus {
+        author: ChatId,
+        status_id: String,
+        text: String,
+    },
     /// Sends a played receipt for a voice message.
     MarkPlayed {
         chat: ChatId,
@@ -1051,6 +1115,12 @@ pub enum Command {
         id: String,
         result: Result<PathBuf, String>,
     },
+    /// Internal sound-sticker audio download result.
+    StickerAudioDownloaded {
+        chat: ChatId,
+        id: String,
+        result: Result<PathBuf, String>,
+    },
     /// Internal recent-sticker download result.
     StickerFetched {
         hash: String,
@@ -1269,6 +1339,22 @@ pub enum Event {
     },
     /// Full chat list, newest first.
     Chats(Vec<Chat>),
+    /// Muse AI and Meta AI assistants available to this account.
+    AiBots {
+        bots: Vec<crate::model::AiBot>,
+        loading: bool,
+        error: Option<String>,
+    },
+    /// Active (24-hour) WhatsApp Status updates for this account.
+    Statuses(Vec<crate::model::StatusItem>),
+    /// One status arrived, was viewed, or finished downloading media.
+    StatusUpdated(crate::model::StatusItem),
+    /// One status was revoked or deleted.
+    StatusRemoved(String),
+    /// Synced status privacy audience summary.
+    StatusPrivacy(crate::model::StatusPrivacySummary),
+    /// Whether a new status update is currently being uploaded/posted.
+    StatusPosting(bool),
     /// Every label in creation order. Chats carry the labels they wear.
     Labels(Vec<crate::model::Label>),
     /// Unsent text stored for each chat, sent once at startup.
@@ -1485,6 +1571,12 @@ pub enum Event {
     },
     /// A motion photo's clip finished downloading, or failed.
     Motion {
+        chat: ChatId,
+        message: String,
+        result: Result<PathBuf, String>,
+    },
+    /// A sound sticker's audio track finished downloading, or failed.
+    StickerAudio {
         chat: ChatId,
         message: String,
         result: Result<PathBuf, String>,

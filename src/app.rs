@@ -677,6 +677,8 @@ pub struct App {
     pub image_preview: Option<PreviewState>,
     /// The motion photo whose clip plays over it: its chat and message.
     pub motion_playing: Option<(ChatId, String)>,
+    /// Sound sticker waiting on its audio download before auto-playing.
+    sticker_audio_wanted: Option<(ChatId, String)>,
     /// Sticker currently shown large.
     pub sticker_view: Option<crate::image_preview::StickerPreview>,
     /// Photos and playable videos of the open chat, oldest first, as the viewer
@@ -1690,6 +1692,7 @@ impl App {
             pauses_media: false,
             image_preview: None,
             motion_playing: None,
+            sticker_audio_wanted: None,
             sticker_view: None,
             viewer_media: Vec::new(),
             viewer_media_chat: None,
@@ -1989,9 +1992,11 @@ impl App {
         self.restore_composer();
         // Labels belong to their account: show the one this account showed.
         self.label_filter = self.remembered_label();
-        // The Calls tab stays open on the other account's calls.
+        // The Calls and Muse AI tabs stay open on the other account's items.
         if self.page == Page::Calls {
             self.backend.send(Command::LoadCallLog);
+        } else if self.page == Page::Ai {
+            self.backend.send(Command::LoadAiBots);
         } else {
             self.page = Page::Chats;
         }
@@ -2059,6 +2064,7 @@ impl App {
         self.video_chat = None;
         self.video_wanted = None;
         self.motion_playing = None;
+        self.sticker_audio_wanted = None;
         self.voice_chat = None;
         self.voice_clip_chat = None;
         self.voice_wanted = None;
@@ -2931,9 +2937,9 @@ impl App {
     }
 
     /// Whether the main pane can show the open chat: on the chat list's
-    /// page, and on the Calls tab beside its history.
+    /// page, and on the Calls or Muse AI tabs beside their lists.
     pub fn chat_view(&self) -> bool {
-        matches!(self.page, Page::Chats | Page::Calls)
+        matches!(self.page, Page::Chats | Page::Calls | Page::Ai)
     }
 
     /// Whether the open chat is the one picked from the Calls tab's history.
@@ -2941,6 +2947,25 @@ impl App {
         self.picked_call
             .as_ref()
             .is_some_and(|(chat, _)| self.open_chat.as_deref() == Some(chat.as_str()))
+    }
+
+    /// Number of contacts with at least one unviewed 24-hour status.
+    pub fn unviewed_status_authors(&self) -> usize {
+        let cutoff = crate::util::now().saturating_sub(crate::model::STATUS_LIFETIME_SECS);
+        let mut authors = std::collections::HashSet::new();
+        for status in &self.statuses {
+            if !status.from_me && !status.viewed && status.timestamp >= cutoff {
+                authors.insert(status.author.as_str());
+            }
+        }
+        authors.len()
+    }
+
+    /// Whether the open chat is the assistant picked from the Muse AI tab.
+    pub fn ai_bot_picked(&self) -> bool {
+        self.picked_ai_bot
+            .as_deref()
+            .is_some_and(|chat| self.open_chat.as_deref() == Some(chat))
     }
 
     pub fn current_chat(&self) -> Option<&Chat> {
@@ -3174,6 +3199,25 @@ impl App {
     /// lookup by id: the chat list asks for every chat's title on every frame
     /// while it searches, and that lookup walks the whole list.
     fn person_name_of(&self, id: &str, hint: Option<&str>, chat: Option<&Chat>) -> String {
+        // AI assistants (e.g. Hatch / Muse AI) carry a generic pushname like
+        // "Meta AI" in contacts while their real display name ("alpha") comes
+        // from bot profiles / hatch identity and is persisted on the chat row.
+        if crate::model::is_bot_jid(id) {
+            if let Some(bot) = self
+                .ai_bots
+                .iter()
+                .find(|bot| bot.jid == id && !bot.name.is_empty())
+            {
+                return bot.name.clone();
+            }
+            if let Some(chat) = chat.or_else(|| self.chat(id))
+                && !chat.name.is_empty()
+                && !chat.name.starts_with('~')
+                && !chat.name.chars().all(|c| c.is_ascii_digit())
+            {
+                return chat.name.clone();
+            }
+        }
         let contact = self.contacts.get(id);
         let present = |name: Option<&str>| name.filter(|name| !name.is_empty()).map(str::to_owned);
         let saved = present(contact.and_then(|contact| contact.full_name.as_deref()));
@@ -3837,6 +3881,60 @@ impl App {
             Event::CallLog(entries) => {
                 self.call_log = entries;
                 self.call_log_loaded = true;
+            }
+            Event::AiBots {
+                bots,
+                loading,
+                error,
+            } => {
+                self.ai_bots_loading = loading;
+                self.ai_bots_error = error;
+                if !loading {
+                    self.ai_bots_loaded = true;
+                }
+                if !bots.is_empty() || (!loading && self.ai_bots.is_empty()) {
+                    self.ai_bots = bots;
+                    // Keep existing bot chat titles aligned with freshly loaded profiles.
+                    let account = self.account_mut();
+                    for bot in &account.ai_bots {
+                        if let Some(chat) = account.chats.iter_mut().find(|chat| chat.id == bot.jid)
+                            && !bot.name.is_empty()
+                        {
+                            chat.name = bot.name.clone();
+                        }
+                    }
+                }
+            }
+            Event::Statuses(mut statuses) => {
+                let cutoff = crate::util::now().saturating_sub(crate::model::STATUS_LIFETIME_SECS);
+                statuses.retain(|s| s.timestamp >= cutoff);
+                statuses.sort_by_key(|s| (s.timestamp, s.id.clone()));
+                self.statuses = statuses;
+            }
+            Event::StatusUpdated(item) => {
+                let cutoff = crate::util::now().saturating_sub(crate::model::STATUS_LIFETIME_SECS);
+                self.statuses.retain(|s| s.timestamp >= cutoff);
+                if item.timestamp >= cutoff {
+                    if let Some(existing) = self.statuses.iter_mut().find(|s| s.id == item.id) {
+                        *existing = item;
+                    } else {
+                        self.statuses.push(item);
+                        self.statuses.sort_by_key(|s| (s.timestamp, s.id.clone()));
+                    }
+                }
+            }
+            Event::StatusRemoved(id) => {
+                self.statuses.retain(|s| s.id != id);
+            }
+            Event::StatusPrivacy(privacy) => {
+                self.status_privacy = privacy;
+            }
+            Event::StatusPosting(posting) => {
+                let was_posting = self.status_posting;
+                self.status_posting = posting;
+                if was_posting && !posting {
+                    self.status_composer = None;
+                }
             }
             Event::Labels(labels) => {
                 self.labels = labels;
@@ -4577,6 +4675,41 @@ impl App {
                                 .is_some_and(|(c, m)| *c == chat && *m == message)
                             {
                                 self.motion_playing = None;
+                            }
+                        }
+                    }
+                }
+            }
+            Event::StickerAudio {
+                chat,
+                message,
+                result,
+            } => {
+                let wanted = self
+                    .sticker_audio_wanted
+                    .as_ref()
+                    .is_some_and(|(c, m)| *c == chat && *m == message);
+                if wanted {
+                    self.sticker_audio_wanted = None;
+                }
+                let modal_open = self
+                    .sticker_view
+                    .as_ref()
+                    .and_then(|preview| preview.sound())
+                    == Some((chat.as_str(), message.as_str()));
+                if let Some(audio) = self.sticker_audio_mut(&chat, &message) {
+                    match result {
+                        Ok(path) => {
+                            audio.path = Some(path.clone());
+                            audio.state = MediaState::Idle;
+                            if wanted && modal_open && !self.events_hidden {
+                                self.play_sticker_audio_file(&message, &path);
+                            }
+                        }
+                        Err(error) => {
+                            audio.state = MediaState::Failed(error.clone());
+                            if wanted && modal_open && !self.events_hidden {
+                                self.toast_error(error);
                             }
                         }
                     }
@@ -5952,6 +6085,29 @@ impl App {
         }
     }
 
+    fn sticker_audio_mut(
+        &mut self,
+        chat: &str,
+        id: &str,
+    ) -> Option<&mut crate::model::StickerAudio> {
+        match &mut self.conversations.get_mut(chat)?.message_mut(id)?.content {
+            Content::Sticker { audio, .. } => audio.as_mut(),
+            _ => None,
+        }
+    }
+
+    fn play_sticker_audio_file(&mut self, message: &str, path: &std::path::Path) {
+        let key = crate::ui::conversation::sticker_audio_key(message);
+        self.video.stop();
+        self.voice_wanted = None;
+        self.voice_chat = None;
+        self.voice_clip_chat = None;
+        self.player.set_speed(1.0);
+        if let Err(error) = self.player.toggle(&key, path) {
+            self.toast_error(error);
+        }
+    }
+
     /// Asks for the viewer's album again, anchored on what is on screen, so
     /// a message that arrives or is deleted while the viewer is open shows
     /// up there instead of waiting for the next open. Only for the account on
@@ -6403,9 +6559,9 @@ impl App {
         self.emoji_start = None;
         self.mention_start = None;
         self.set_open_chat(Some(id.clone()));
-        // The Calls tab keeps its history beside the chat; every other page
-        // gives way to the chat list.
-        if self.page != Page::Calls {
+        // The Calls and Muse AI tabs keep their list beside the chat; every
+        // other page gives way to the chat list.
+        if !matches!(self.page, Page::Calls | Page::Ai) {
             self.page = Page::Chats;
         }
         self.scroll_to_bottom = true;
@@ -7529,6 +7685,21 @@ impl App {
                     // starred messages as it replaces the chats.
                     self.show_starred = false;
                 }
+                if page == Page::Status {
+                    self.backend.send(Command::LoadStatuses);
+                    self.show_starred = false;
+                    self.show_archived = false;
+                }
+                if page == Page::Ai {
+                    if !self.ai_bots_loaded && !self.ai_bots_loading {
+                        self.backend.send(Command::LoadAiBots);
+                    }
+                    if self.page != Page::Ai {
+                        self.picked_ai_bot = None;
+                    }
+                    self.show_starred = false;
+                    self.show_archived = false;
+                }
                 // Typed passwords do not wait in a form nobody sees.
                 if page != Page::Settings && !self.app_lock.checking() {
                     self.app_lock.form = None;
@@ -7608,6 +7779,89 @@ impl App {
             Action::ShowNewCall(open) => {
                 self.new_call = open;
                 self.new_call_search.clear();
+            }
+            Action::RefreshAiBots => {
+                self.ai_bots_loading = true;
+                self.ai_bots_error = None;
+                self.backend.send(Command::LoadAiBots);
+            }
+            Action::MarkStatusViewed { author, id } => {
+                if let Some(item) = self.statuses.iter_mut().find(|s| s.id == id) {
+                    item.viewed = true;
+                }
+                self.backend.send(Command::MarkStatusViewed { author, id });
+            }
+            Action::DownloadStatusMedia { id } => {
+                self.backend.send(Command::DownloadStatusMedia { id });
+            }
+            Action::PostTextStatus {
+                text,
+                background_argb,
+                font,
+            } => {
+                self.backend.send(Command::PostTextStatus {
+                    text,
+                    background_argb,
+                    font,
+                });
+            }
+            Action::PostMediaStatus { path, caption } => {
+                self.backend.send(Command::PostMediaStatus { path, caption });
+            }
+            Action::DeleteStatus { id } => {
+                self.statuses.retain(|s| s.id != id);
+                self.backend.send(Command::DeleteStatus { id });
+            }
+            Action::ReplyToStatus {
+                author,
+                status_id,
+                text,
+            } => {
+                self.backend.send(Command::ReplyToStatus {
+                    author,
+                    status_id,
+                    text,
+                });
+            }
+            Action::PlayStatusVideo { id, path } => {
+                self.player.stop();
+                self.voice_chat = None;
+                self.voice_wanted = None;
+                self.video.set_expanded(true);
+                let key = format!("status:{id}");
+                if self.video.message() != Some(key.as_str())
+                    || self.video.path() != Some(path.as_path())
+                {
+                    self.video.toggle(&key, &path);
+                }
+                self.video.resume();
+                self.video_chat = Some("status@broadcast".to_owned());
+            }
+            Action::SetStatusVideoPaused(paused) => {
+                if self.video_chat.as_deref() == Some("status@broadcast") {
+                    if paused {
+                        self.video.pause();
+                    } else {
+                        self.video.resume();
+                    }
+                }
+            }
+            Action::StopStatusVideo => {
+                if self.video_chat.as_deref() == Some("status@broadcast") {
+                    self.video.stop();
+                    self.video_chat = None;
+                }
+            }
+            Action::PickAiBot { id, name } => {
+                self.picked_ai_bot = Some(id.clone());
+                if self.chat(&id).is_none() {
+                    self.chats.push(Chat::new(id.clone(), name.clone()));
+                    self.backend.send(Command::EnsureChat {
+                        chat: id.clone(),
+                        name,
+                    });
+                }
+                self.open_chat(id);
             }
             Action::NavigateBack => self.navigate_back(ctx),
             Action::NavigateForward => self.navigate_forward(ctx),
@@ -7875,6 +8129,33 @@ impl App {
                 motion.state = MediaState::Downloading;
                 self.backend.send(Command::DownloadMotion { chat, message });
             }
+            Action::PlayStickerAudio { chat, message } => {
+                let key = crate::ui::conversation::sticker_audio_key(&message);
+                if self.player.current() == Some(key.as_str()) && self.player.is_playing() {
+                    self.player.stop();
+                    self.sticker_audio_wanted = None;
+                    return;
+                }
+                let cached = self
+                    .sticker_audio_mut(&chat, &message)
+                    .and_then(|audio| audio.path.as_ref().filter(|p| p.is_file()).cloned());
+                if let Some(path) = cached {
+                    self.sticker_audio_wanted = None;
+                    self.play_sticker_audio_file(&message, &path);
+                    return;
+                }
+                let Some(audio) = self.sticker_audio_mut(&chat, &message) else {
+                    return;
+                };
+                if matches!(audio.state, MediaState::Downloading) {
+                    self.sticker_audio_wanted = Some((chat, message));
+                    return;
+                }
+                audio.state = MediaState::Downloading;
+                self.sticker_audio_wanted = Some((chat.clone(), message.clone()));
+                self.backend
+                    .send(Command::DownloadStickerAudio { chat, message });
+            }
             Action::Download {
                 manual,
                 card,
@@ -8022,8 +8303,45 @@ impl App {
                     });
                 }
             }
+            Action::PreviewSoundSticker {
+                path,
+                chat,
+                message,
+            } => {
+                if path.is_file() {
+                    self.sticker_view = Some(
+                        crate::image_preview::StickerPreview::new(path)
+                            .with_sound(chat.clone(), message.clone()),
+                    );
+                    self.dialog = None;
+                    self.picker = None;
+                    let composer = crate::ui::conversation::composer_id();
+                    let followed = crate::ui::overlay::followed(ctx);
+                    ctx.memory_mut(|memory| {
+                        if let Some(focused) = memory.focused()
+                            && (focused == composer || !followed)
+                        {
+                            memory.surrender_focus(focused);
+                        }
+                    });
+                    // Auto-play the sticker sound when opening its modal.
+                    let key = crate::ui::conversation::sticker_audio_key(&message);
+                    if self.player.current() != Some(key.as_str()) || !self.player.is_playing() {
+                        self.actions
+                            .push(Action::PlayStickerAudio { chat, message });
+                    }
+                }
+            }
             Action::CloseStickerPreview => {
-                self.sticker_view = None;
+                self.sticker_audio_wanted = None;
+                if let Some(preview) = self.sticker_view.take()
+                    && let Some((_, msg_id)) = preview.sound()
+                {
+                    let key = crate::ui::conversation::sticker_audio_key(msg_id);
+                    if self.player.current() == Some(key.as_str()) {
+                        self.player.stop();
+                    }
+                }
                 self.refocus_composer(ctx);
             }
             Action::ViewImage { message, card } => {
@@ -9555,7 +9873,14 @@ impl App {
                     // when a chat opens there, unless a narrow window shows
                     // only the history; every other page gives way to the
                     // chats.
-                    if self.page != Page::Calls || (crate::ui::narrow(ctx) && !self.call_picked()) {
+                    if (!matches!(self.page, Page::Calls | Page::Ai))
+                        || (self.page == Page::Calls
+                            && crate::ui::narrow(ctx)
+                            && !self.call_picked())
+                        || (self.page == Page::Ai
+                            && crate::ui::narrow(ctx)
+                            && !self.ai_bot_picked())
+                    {
                         self.page = Page::Chats;
                     }
                     self.focus_search = false;
@@ -10903,8 +11228,18 @@ impl App {
     /// Shows the playing video's frames, stops it once its chat is left, and
     /// hands a video it cannot decode to the system player.
     fn tick_video(&mut self, ctx: &egui::Context) {
-        if self.video.message().is_some() && self.video_chat != self.open_chat {
+        let playing_status_video = self.video_chat.as_deref() == Some("status@broadcast");
+        if self.video.message().is_some()
+            && if playing_status_video {
+                self.status_viewer.is_none()
+            } else {
+                self.video_chat != self.open_chat
+            }
+        {
             self.video.stop();
+            if playing_status_video {
+                self.video_chat = None;
+            }
         }
         // The viewer shows the open chat's media, and leaves with it.
         if self
@@ -10917,9 +11252,10 @@ impl App {
             self.viewer_media_chat = None;
             self.viewer_media_state.clear();
         }
-        // Larger frames while the viewer shows the clip, the bubble's size
-        // otherwise. Only a clip on the viewer plays while it is open.
-        self.video.set_expanded(self.image_preview.is_some());
+        // Larger frames while the viewer or status viewer shows the clip, the
+        // bubble's size otherwise.
+        self.video
+            .set_expanded(self.image_preview.is_some() || self.status_viewer.is_some());
         if let Some(crate::video::Notice::Unsupported(path)) = self.video.poll(ctx) {
             self.toast(crate::i18n::gettext(
                 self.locale,
@@ -11532,7 +11868,7 @@ impl App {
             // Files dropped or pasted on the lock screen go nowhere.
             self.dropping = false;
         } else {
-            self.scrolling.apply(ctx);
+            self.apply_scroll(ctx);
             self.route_scroll(ctx);
             Self::paste_shift_insert(ctx);
             self.take_drops_and_pastes(ctx);
@@ -11895,6 +12231,87 @@ impl App {
             });
             self.stage_clipboard(ctx, contents);
         }
+    }
+
+    /// Points scrolled per discrete mouse-wheel notch. Moderate native desktop
+    /// distance (~3–4 chat lines), replacing egui's 40 pt default without
+    /// fastframe-scroll's large 120 pt jumps.
+    const WHEEL_SCROLL_STEP: f32 = 80.0;
+
+    /// Applies wheel/trackpad scrolling directly without egui's exponential
+    /// `unprocessed_wheel_delta` smoothing tail, so scrolling stops the moment
+    /// the wheel or fingers stop instead of coasting extra distance.
+    fn apply_scroll(&mut self, ctx: &egui::Context) {
+        let default = egui::InputOptions::default().line_scroll_speed;
+        if ctx.options(|options| options.input_options.line_scroll_speed) == default {
+            ctx.options_mut(|options| options.input_options.line_scroll_speed = Self::WHEEL_SCROLL_STEP);
+        }
+        self.scrolling.apply(ctx);
+        Self::apply_direct_wheel_scroll(ctx, &self.scrolling);
+    }
+
+    fn apply_direct_wheel_scroll(ctx: &egui::Context, scrolling: &fastframe_scroll::Scrolling) {
+        // Keep Linux touchpad glide when fastframe-scroll is actively gliding.
+        if scrolling.gliding() {
+            return;
+        }
+        let options = ctx.options(|options| options.input_options);
+        let viewport_height = ctx.input(|input| input.viewport_rect().height());
+        let first_pass = ctx.current_pass_index() == 0;
+        let mut direct = egui::Vec2::ZERO;
+        let mut saw_zoom = false;
+        if first_pass {
+            ctx.input(|input| {
+                for event in &input.events {
+                    if let egui::Event::MouseWheel {
+                        unit,
+                        delta,
+                        phase,
+                        modifiers,
+                    } = event
+                    {
+                        if matches!(phase, egui::TouchPhase::End | egui::TouchPhase::Cancel) {
+                            continue;
+                        }
+                        if modifiers.matches_any(options.zoom_modifier) {
+                            saw_zoom = true;
+                            continue;
+                        }
+                        let mut step = match unit {
+                            egui::MouseWheelUnit::Point => *delta,
+                            egui::MouseWheelUnit::Line => options.line_scroll_speed * *delta,
+                            egui::MouseWheelUnit::Page => viewport_height * *delta,
+                        };
+                        let horizontal = modifiers.matches_any(options.horizontal_scroll_modifier);
+                        let vertical = modifiers.matches_any(options.vertical_scroll_modifier);
+                        if horizontal && !vertical {
+                            step = egui::vec2(step.x + step.y, 0.0);
+                        } else if !horizontal && vertical {
+                            step = egui::vec2(0.0, step.x + step.y);
+                        }
+                        direct += step;
+                    }
+                }
+            });
+        }
+        if saw_zoom {
+            return;
+        }
+        ctx.input_mut(|input| {
+            let prev = input.smooth_scroll_delta;
+            let mut out = direct;
+            if cfg!(target_os = "linux") && scrolling.from_trackpad() {
+                out *= fastframe_scroll::TOUCHPAD_SCALE;
+            }
+            if out.x != 0.0 && out.y != 0.0 {
+                if prev.x == 0.0 && prev.y != 0.0 {
+                    out.x = 0.0;
+                } else if prev.y == 0.0 && prev.x != 0.0 {
+                    out.y = 0.0;
+                }
+            }
+            input.smooth_scroll_delta = out;
+        });
     }
 
     /// Keeps this frame's scrolling with the pane its gesture began over,
@@ -15433,6 +15850,53 @@ mod tests {
         assert_eq!(app.deferred_account_actions[0].0.as_str(), "2");
     }
 
+    /// A mouse wheel notch must apply its full step on the frame it arrives
+    /// and zero out on the next frame, with none of egui's exponential
+    /// coasting tail.
+    #[test]
+    fn wheel_scroll_applies_immediately_without_trailing_inertia() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let mut run = |time: f64, events: Vec<egui::Event>| -> egui::Vec2 {
+            let mut delta = egui::Vec2::ZERO;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.apply_scroll(&ctx);
+                    app.route_scroll(&ctx);
+                    delta = ctx.input(|input| input.smooth_scroll_delta);
+                },
+            );
+            output.textures_delta.clear();
+            delta
+        };
+        // Prime options on frame 0 so line_scroll_speed is initialized.
+        assert_eq!(run(0.0, Vec::new()), egui::Vec2::ZERO);
+        let on_tick = run(
+            1.0 / 60.0,
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, -1.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+            }],
+        );
+        assert_eq!(on_tick, egui::vec2(0.0, -App::WHEEL_SCROLL_STEP));
+        for frame in 2..10 {
+            let after = run(f64::from(frame) / 60.0, Vec::new());
+            assert_eq!(
+                after,
+                egui::Vec2::ZERO,
+                "frame {frame} must not add trailing scroll after wheel stopped"
+            );
+        }
+    }
+
     /// A trackpad gesture keeps its pane while fastframe-scroll says it goes
     /// on: a frame that is slow to draw is no pause, and the gesture's glide
     /// stays with the pane too. A pause in the input itself ends the gesture.
@@ -17791,6 +18255,7 @@ mod tests {
         sticker.content = Content::Sticker {
             media: media(Some(paths[3].clone())),
             animated: false,
+            audio: None,
         };
         rows.push(sticker);
         let mut pending = message("chat", "pending", 7);
@@ -27326,5 +27791,95 @@ mod app_lock_tests {
         assert!(!actions.contains(&Action::FocusComposer));
         let mut app = app_with(settings(None));
         assert!(!press(&mut app).contains(&Action::LockApp));
+    }
+
+    #[test]
+    fn hatch_bot_display_name_prefers_identity_over_contact_push_name() {
+        let mut app = app_with(settings(None));
+        let hatch_id = "1807055946647697@bot";
+        app.contacts.insert(
+            hatch_id.to_owned(),
+            crate::model::Contact {
+                id: hatch_id.to_owned(),
+                full_name: None,
+                first_name: None,
+                push_name: Some("Meta AI".to_owned()),
+            },
+        );
+        app.chats
+            .push(crate::model::Chat::new(hatch_id.to_owned(), "alpha".to_owned()));
+
+        // Persisted chat name wins over generic "~Meta AI" pushname even before ai_bots loads.
+        let chat = app.chat(hatch_id).unwrap().clone();
+        assert_eq!(app.chat_title(&chat), "alpha");
+        assert_eq!(app.display_name(hatch_id), "alpha");
+
+        // Freshly loaded ai_bots entry also wins.
+        app.ai_bots.push(crate::model::AiBot {
+            jid: hatch_id.to_owned(),
+            name: "alpha".to_owned(),
+            description: None,
+            product: "Muse AI".to_owned(),
+            persona_id: None,
+            avatar_url: None,
+            emoji: None,
+            is_muse: true,
+        });
+        assert_eq!(app.chat_title(&chat), "alpha");
+        assert_eq!(app.display_name(hatch_id), "alpha");
+    }
+
+    #[test]
+    fn status_events_update_state_and_count_unviewed_authors() {
+        let mut app = app_with(settings(None));
+        let now = crate::util::now();
+        let make_status = |id: &str, author: &str, from_me: bool, viewed: bool| {
+            crate::model::StatusItem {
+                id: id.to_owned(),
+                author: author.to_owned(),
+                author_name: Some("Friend".to_owned()),
+                from_me,
+                timestamp: now - 30,
+                content: crate::model::Content::Text {
+                    text: "Hi".to_owned(),
+                    preview: None,
+                },
+                background_argb: Some(0xFF1E6E4F),
+                font: Some(0),
+                thumbnail: None,
+                viewed,
+            }
+        };
+
+        // Two statuses from same author + one own status = 1 unviewed author.
+        app.apply_backend_event(
+            Event::Statuses(vec![
+                make_status("s1", "111@s.whatsapp.net", false, false),
+                make_status("s2", "111@s.whatsapp.net", false, false),
+                make_status("s-me", "999@s.whatsapp.net", true, true),
+            ]),
+            true,
+        );
+        assert_eq!(app.statuses.len(), 3);
+        assert_eq!(app.unviewed_status_authors(), 1);
+
+        // Second author adds an unviewed status -> 2 unviewed authors.
+        app.apply_backend_event(
+            Event::StatusUpdated(make_status("s3", "222@s.whatsapp.net", false, false)),
+            true,
+        );
+        assert_eq!(app.unviewed_status_authors(), 2);
+
+        // Marking s3 viewed drops unviewed authors back to 1.
+        app.apply_backend_event(
+            Event::StatusUpdated(make_status("s3", "222@s.whatsapp.net", false, true)),
+            true,
+        );
+        assert_eq!(app.unviewed_status_authors(), 1);
+
+        // Removing s1 and s2 clears the first author -> 0 unviewed authors.
+        app.apply_backend_event(Event::StatusRemoved("s1".to_owned()), true);
+        app.apply_backend_event(Event::StatusRemoved("s2".to_owned()), true);
+        assert_eq!(app.unviewed_status_authors(), 0);
     }
 }

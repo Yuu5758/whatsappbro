@@ -50,6 +50,43 @@ pub fn content_hash(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Extension used for a sound sticker's cached audio sidecar.
+pub fn sound_ext(mime: &str) -> &'static str {
+    let lower = mime.to_ascii_lowercase();
+    if lower.contains("mp4") || lower.contains("m4a") {
+        "m4a"
+    } else {
+        "ogg"
+    }
+}
+
+/// Cached sound sidecar for a sticker identified by its hex content `hash`,
+/// together with the WhatsApp MIME type to declare when resending it.
+pub fn sound_path(root: &Path, hash: &str) -> Option<(PathBuf, &'static str)> {
+    let dir = root.join("sounds");
+    let ogg = dir.join(format!("{hash}.ogg"));
+    if ogg.is_file() {
+        return Some((ogg, "audio/ogg; codecs=opus"));
+    }
+    let m4a = dir.join(format!("{hash}.m4a"));
+    if m4a.is_file() {
+        return Some((m4a, "audio/mp4"));
+    }
+    None
+}
+
+/// Saves a copy of a downloaded sound sticker track beside the sticker store
+/// so resending the sticker from Favorites/Recent keeps its sound.
+pub fn save_sound(root: &Path, hash: &str, mime: &str, source: &Path) -> Option<PathBuf> {
+    let dir = root.join("sounds");
+    std::fs::create_dir_all(&dir).ok()?;
+    let dest = dir.join(format!("{hash}.{}", sound_ext(mime)));
+    if dest != source {
+        std::fs::copy(source, &dest).ok()?;
+    }
+    Some(dest)
+}
+
 fn is_webp(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension == "webp")

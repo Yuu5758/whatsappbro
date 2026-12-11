@@ -32,24 +32,23 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         return;
     };
     let palette = app.palette;
-    let margin = if matches!(dialog, Dialog::Forward { .. }) {
+    let margin = if matches!(dialog, Dialog::Forward { .. } | Dialog::NewChat) {
         14_i8
     } else {
-        20_i8
+        18_i8
     };
-    let fade = crate::motion::fade(ctx, fade_id, true, 0.18, 0.14);
+    let fade = crate::motion::fade(ctx, fade_id, true, 0.20, 0.14);
     let frame = Frame::new()
         .fill(egui::Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
         .corner_radius(CornerRadius::same(20))
-        .inner_margin(Margin::same(margin))
-        .shadow(palette.modal_shadow());
+        .inner_margin(Margin::same(margin));
     let response = egui::Modal::new(modal_id())
         .frame(frame)
         .backdrop_color(palette.shadow.gamma_multiply(0.72 * fade))
         .show(ctx, |ui| {
             ui.multiply_opacity(fade);
-            draw_dialog_body(app, ui, dialog, margin);
+            draw_dialog_body(app, ui, dialog, margin, fade);
         });
     #[cfg(any(test, feature = "demo"))]
     if matches!(app.dialog, Some(Dialog::Forward { .. })) {
@@ -65,7 +64,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-fn draw_dialog_body(app: &mut App, ui: &mut egui::Ui, dialog: Dialog, margin: i8) {
+fn draw_dialog_body(app: &mut App, ui: &mut egui::Ui, dialog: Dialog, margin: i8, fade: f32) {
     let palette = app.palette;
     let glass_bg = ui.painter().add(egui::Shape::Noop);
     ui.set_width(match dialog {
@@ -77,7 +76,7 @@ fn draw_dialog_body(app: &mut App, ui: &mut egui::Ui, dialog: Dialog, margin: i8
         Dialog::ConfirmLeaveGroup(_) => 380.0,
         Dialog::PairWithPhone => 380.0,
         Dialog::NewContact => 380.0,
-        Dialog::NewChat => 460.0,
+        Dialog::NewChat => 430.0,
         Dialog::UnlockLockedChats | Dialog::ConfirmLockChat(_) => 380.0,
         Dialog::ConfirmDeleteChat(_) | Dialog::JoinGroup | Dialog::ConfirmStartOver => 380.0,
         Dialog::ConfirmClearChat(_) => 380.0,
@@ -180,7 +179,7 @@ fn draw_dialog_body(app: &mut App, ui: &mut egui::Ui, dialog: Dialog, margin: i8
     if outer.is_positive() {
         ui.painter().set(
             glass_bg,
-            super::glass::surface(&palette, outer, 20.0, palette.glass_popup()),
+            super::glass::surface_faded(&palette, outer, 20.0, palette.glass_popup(), fade),
         );
     }
 }
@@ -515,14 +514,14 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
     }
     let palette = app.palette;
     title(ui, app, &crate::i18n::gettext(app.locale, "New chat"));
-    ui.add_space(4.0);
+    ui.add_space(2.0);
     let width = ui.available_width();
     let field = egui::Id::new("new-chat-search");
     let open_first = !app.new_chat_search.trim().is_empty()
         && ui.memory(|memory| memory.has_focus(field))
         && ui.input_mut(|input| super::keys::take_plain(input, egui::Key::Enter));
 
-    // Apple pill search input with soft animated focus halo ("Name, number, @username")
+    // Apple Liquid Glass pill search input (no green focus border)
     let search_hint = "Name, number, @username";
     let search = super::widgets::search_field(
         ui,
@@ -535,24 +534,7 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
     if ui.memory(|memory| memory.focused().is_none()) {
         search.request_focus();
     }
-    let focus_t = crate::motion::hover(
-        ui.ctx(),
-        field.with("halo"),
-        ui.memory(|memory| memory.has_focus(field)),
-    );
-    if focus_t > 0.001 {
-        let search_rect = Rect::from_min_size(
-            pos2(ui.min_rect().left(), search.rect.center().y - 17.0),
-            vec2(width, 34.0),
-        );
-        ui.painter().rect_stroke(
-            search_rect.expand(1.5),
-            18.5,
-            Stroke::new(2.0, palette.accent.gamma_multiply(0.28 * focus_t)),
-            egui::StrokeKind::Outside,
-        );
-    }
-    ui.add_space(6.0);
+    ui.add_space(4.0);
 
     let needle = crate::util::search_key(app.new_chat_search.trim());
     let contacts = prepared_contacts(ui.ctx(), app, &needle);
@@ -592,7 +574,7 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.allocate_ui_with_layout(vec2(list_width, room), Layout::top_down(Align::Min), |ui| {
-            egui::ScrollArea::vertical()
+            let scroll = egui::ScrollArea::vertical()
                 .id_salt("new-chat-contacts")
                 .max_height(room)
                 .auto_shrink([false, true])
@@ -614,7 +596,7 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
                                 app.actions.push(Action::ShowDialog(Dialog::NewContact));
                             }
                         });
-                        ui.add_space(12.0);
+                        ui.add_space(8.0);
                     }
 
                     // 2. "Frequently contacted" Apple Grouped Card
@@ -642,7 +624,7 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
                                 }
                             }
                         });
-                        ui.add_space(12.0);
+                        ui.add_space(8.0);
                     }
 
                     // 3. "Contacts on WhatsApp" Virtualized Apple Grouped Card
@@ -779,6 +761,50 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
                         });
                     }
                 });
+
+            // Soft top and bottom scroll edge-fade gradients so cards dissolve
+            // smoothly instead of hard-clipping against the modal viewport.
+            let vp = scroll.inner_rect;
+            let offset_y = scroll.state.offset.y;
+            let content_h = scroll.content_size.y;
+            let fade_h = 28.0_f32.min(vp.height() * 0.22);
+            if fade_h > 1.0 && vp.is_positive() {
+                let painter = ui.painter().with_clip_rect(vp);
+                let edge_base = palette.overlay;
+                if offset_y > 1.0 {
+                    let strength = (offset_y / 18.0).clamp(0.0, 1.0);
+                    let edge_col = edge_base.gamma_multiply(0.95 * strength);
+                    let top_rect = Rect::from_min_max(
+                        vp.left_top(),
+                        pos2(vp.right(), vp.top() + fade_h),
+                    );
+                    let mut mesh = egui::Mesh::default();
+                    mesh.colored_vertex(top_rect.left_top(), edge_col);
+                    mesh.colored_vertex(top_rect.right_top(), edge_col);
+                    mesh.colored_vertex(top_rect.right_bottom(), egui::Color32::TRANSPARENT);
+                    mesh.colored_vertex(top_rect.left_bottom(), egui::Color32::TRANSPARENT);
+                    mesh.add_triangle(0, 1, 2);
+                    mesh.add_triangle(0, 2, 3);
+                    painter.add(egui::Shape::mesh(mesh));
+                }
+                let remaining = content_h - (vp.height() + offset_y);
+                if remaining > 1.0 {
+                    let strength = (remaining / 18.0).clamp(0.0, 1.0);
+                    let edge_col = edge_base.gamma_multiply(0.95 * strength);
+                    let bot_rect = Rect::from_min_max(
+                        pos2(vp.left(), vp.bottom() - fade_h),
+                        vp.right_bottom(),
+                    );
+                    let mut mesh = egui::Mesh::default();
+                    mesh.colored_vertex(bot_rect.left_top(), egui::Color32::TRANSPARENT);
+                    mesh.colored_vertex(bot_rect.right_top(), egui::Color32::TRANSPARENT);
+                    mesh.colored_vertex(bot_rect.right_bottom(), edge_col);
+                    mesh.colored_vertex(bot_rect.left_bottom(), edge_col);
+                    mesh.add_triangle(0, 1, 2);
+                    mesh.add_triangle(0, 2, 3);
+                    painter.add(egui::Shape::mesh(mesh));
+                }
+            }
         });
 
         // Right-hand Apple green A–Z scrubber rail with live scrub badge
@@ -866,12 +892,12 @@ fn apple_section_heading(
 ) {
     ui.horizontal(|ui| {
         ui.add_space(4.0);
-        theme::text(ui, text, theme::semibold(13.0), palette.secondary);
+        theme::text(ui, text, theme::semibold(12.5), palette.secondary);
         if let Some(count) = count {
-            theme::text(ui, format!("· {count}"), theme::regular(12.5), palette.dim);
+            theme::text(ui, format!("· {count}"), theme::regular(12.0), palette.dim);
         }
     });
-    ui.add_space(4.0);
+    ui.add_space(2.0);
 }
 
 fn apple_group_card(ui: &mut egui::Ui, palette: &theme::Palette, add: impl FnOnce(&mut egui::Ui)) {
@@ -900,7 +926,7 @@ fn apple_action_row(
     divider: bool,
 ) -> egui::Response {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 48.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click());
     theme::reveal_focus(&response);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     if ui.is_rect_visible(rect) {

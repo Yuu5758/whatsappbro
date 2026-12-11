@@ -17,17 +17,17 @@ use super::widgets;
 
 /// Width of the compact icon/avatar rail when the chat list is collapsed.
 pub const WIDTH: f32 = 52.0;
-/// Width of the Apple macOS sidebar showing icons, labels, and counts.
-pub const WIDE_WIDTH: f32 = 168.0;
+/// Width of the Apple macOS/iOS frosted sidebar showing icons, labels, and counts.
+pub const WIDE_WIDTH: f32 = 194.0;
 /// Height of one compact destination cell.
 const CELL: f32 = 48.0;
 /// Height of one wide sidebar row pill.
-const WIDE_ROW: f32 = 36.0;
+const WIDE_ROW: f32 = 40.0;
 /// The lit square behind a compact destination's icon.
 const PLATE: f32 = 36.0;
 /// A destination's icon.
-const ICON: f32 = 19.0;
-/// Our avatar at the foot of the rail.
+const ICON: f32 = 21.0;
+/// Our avatar at the foot of the compact rail.
 const AVATAR: f32 = 30.0;
 /// Space between groups/buttons.
 const GAP: f32 = 8.0;
@@ -70,7 +70,9 @@ pub fn lights_overhang(ctx: &egui::Context) -> f32 {
 pub enum Destination {
     Chats,
     Calls,
+    Status,
     Music,
+    Ai,
     Starred,
     Archived,
     Locked,
@@ -84,7 +86,9 @@ impl Destination {
         match self {
             Self::Chats => chats && !app.show_archived && !app.locked_folder_open(),
             Self::Calls => app.page == Page::Calls,
+            Self::Status => app.page == Page::Status,
             Self::Music => app.page == Page::Music,
+            Self::Ai => app.page == Page::Ai,
             Self::Starred => app.page == Page::Chats && app.show_starred,
             Self::Archived => chats && app.show_archived,
             Self::Locked => chats && app.locked_folder_open(),
@@ -129,9 +133,19 @@ impl Destination {
                     actions.push(Action::Open(Page::Calls));
                 }
             }
+            Self::Status => {
+                if app.page != Page::Status {
+                    actions.push(Action::Open(Page::Status));
+                }
+            }
             Self::Music => {
                 if app.page != Page::Music {
                     actions.push(Action::Open(Page::Music));
+                }
+            }
+            Self::Ai => {
+                if app.page != Page::Ai {
+                    actions.push(Action::Open(Page::Ai));
                 }
             }
             Self::Starred => {
@@ -164,9 +178,9 @@ impl Destination {
     }
 }
 
-/// The navigation sidebar on the left: wide macOS frosted sidebar (`WIDE_WIDTH`)
-/// with icons, labels, and counts when `hidden` is false, or the compact 52pt
-/// icon/avatar rail (`WIDTH`) when the chat list is hidden.
+/// The Apple macOS/iOS frosted sidebar on the left (`WIDE_WIDTH`) with Phosphor
+/// icons, labels, green Updates dot, and tabular counts when `hidden` is false,
+/// or the compact 52pt icon/avatar rail (`WIDTH`) when the chat list is hidden.
 pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     let palette = app.palette;
     let rail_width = current_width(hidden);
@@ -219,7 +233,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             .filter(|destination| destination.offered(app))
             .collect();
             let foot = bottom.len() as f32 * (PLATE + GAP) + GAP + AVATAR + GAP;
-            let minimum = 3.0 * CELL + foot + CELL + GAP + MIN_AVATARS;
+            let minimum = 5.0 * CELL + foot + CELL + GAP + MIN_AVATARS;
             let height = ui.available_height().max(minimum);
             egui::ScrollArea::vertical()
                 .id_salt("navigation-rail")
@@ -227,7 +241,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                 .min_scrolled_height(0.0)
                 .show(ui, |ui| {
                     ui.set_height(height);
-                    for destination in [Destination::Chats, Destination::Calls, Destination::Music] {
+                    for destination in [
+                        Destination::Chats,
+                        Destination::Status,
+                        Destination::Calls,
+                        Destination::Music,
+                        Destination::Ai,
+                    ] {
                         destination_button(app, ui, &palette, destination, CELL);
                     }
                     show_list_button(app, ui, &palette);
@@ -273,7 +293,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             } else {
                 28.0 + more.len() as f32 * (WIDE_ROW + 2.0)
             };
-            let minimum = 3.0 * (WIDE_ROW + 2.0) + more_h + foot + 12.0;
+            let minimum = 5.0 * (WIDE_ROW + 2.0) + more_h + foot + 12.0;
             let height = ui.available_height().max(minimum);
             egui::ScrollArea::vertical()
                 .id_salt("navigation-rail")
@@ -281,19 +301,33 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                 .min_scrolled_height(0.0)
                 .show(ui, |ui| {
                     ui.set_height(height);
-                    for destination in [Destination::Chats, Destination::Calls, Destination::Music] {
+                    // Exact Apple macOS/iOS WhatsApp order: Chats, Updates, Calls, Music, Meta AI
+                    for destination in [
+                        Destination::Chats,
+                        Destination::Status,
+                        Destination::Calls,
+                        Destination::Music,
+                        Destination::Ai,
+                    ] {
                         wide_destination_row(app, ui, &palette, destination);
                         ui.add_space(2.0);
                     }
                     if !more.is_empty() {
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
-                            ui.add_space(18.0);
+                            ui.add_space(16.0);
                             theme::text(
                                 ui,
                                 gettext(app.locale, "More").as_ref(),
                                 theme::semibold(11.5),
                                 palette.dim,
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.add_space(14.0);
+                                    theme::icon(ui, Icon::ChevronDown, 12.0, palette.dim);
+                                },
                             );
                         });
                         ui.add_space(6.0);
@@ -306,7 +340,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                     ui.add_space(rest);
                     wide_destination_row(app, ui, &palette, Destination::Settings);
                     ui.add_space(4.0);
-                    super::accounts::sidebar_profile_row(app, ui, 26.0).tab_stop(Stop::Profile);
+                    super::accounts::sidebar_profile_row(app, ui, 32.0).tab_stop(Stop::Profile);
                     ui.add_space(8.0);
                 });
         }
@@ -316,7 +350,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     widgets::paint_edge_beside(ui, &palette, rect);
 }
 
-/// Wide macOS sidebar capsule row: `[Icon]  Label          count`.
+/// Wide Apple macOS/iOS sidebar capsule row: `[Icon]  Label          count`.
 fn wide_destination_row(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -325,12 +359,18 @@ fn wide_destination_row(
 ) {
     let lit = destination.lit(app);
     let mut count: usize = 0;
+    let mut status_dot = false;
     let (icon, stop, label, tooltip) = match destination {
         Destination::Chats => {
             count = app.unread_chat_count() as usize;
             let name = gettext(app.locale, "Chats").into_owned();
             let tip = format!("{name} ({})", super::keys::label("Ctrl+Shift+1"));
             (Icon::MessageCircle, Stop::Chats, name, tip)
+        }
+        Destination::Status => {
+            status_dot = app.unviewed_status_authors() > 0;
+            let name = gettext(app.locale, "Updates").into_owned();
+            (Icon::Status, Stop::Status, name.clone(), name)
         }
         Destination::Calls => {
             let name = gettext(app.locale, "Calls").into_owned();
@@ -340,6 +380,10 @@ fn wide_destination_row(
         Destination::Music => {
             let name = gettext(app.locale, "Music").into_owned();
             (Icon::Music, Stop::Music, name.clone(), name)
+        }
+        Destination::Ai => {
+            let name = gettext(app.locale, "Meta AI").into_owned();
+            (Icon::AiRing, Stop::Ai, name.clone(), name)
         }
         Destination::Starred => {
             let name = gettext(app.locale, "Starred").into_owned();
@@ -396,17 +440,17 @@ fn wide_destination_row(
                 palette.surface_hover.gamma_multiply(hover_t.max(active_t))
             };
             ui.painter()
-                .rect_filled(pill, egui::CornerRadius::same(10), bg);
+                .rect_filled(pill, egui::CornerRadius::same(12), bg);
             if lit {
                 ui.painter().rect_stroke(
                     pill,
-                    egui::CornerRadius::same(10),
+                    egui::CornerRadius::same(12),
                     palette.glass_border(),
                     egui::StrokeKind::Inside,
                 );
             }
         }
-        let icon_center = pos2(pill.left() + 20.0, pill.center().y);
+        let icon_center = pos2(pill.left() + 22.0, pill.center().y);
         let icon_rect = Rect::from_center_size(icon_center, Vec2::splat(ICON));
         let fg = if lit {
             palette.text
@@ -419,24 +463,30 @@ fn wide_destination_row(
             1.0 + 0.03 * hover_t
         };
         theme::paint_icon(ui, icon, icon_rect, ICON * press, fg);
+        // Apple macOS/iOS WhatsApp green dot on Updates icon when unviewed statuses exist
+        if status_dot {
+            let dot_at = pos2(icon_rect.right() - 1.0, icon_rect.top() + 2.0);
+            ui.painter().circle_filled(dot_at, 5.0, palette.rail());
+            ui.painter().circle_filled(dot_at, 3.6, palette.accent);
+        }
 
         let count_galley = (count > 0).then(|| {
             ui.painter().layout_no_wrap(
                 count.to_string(),
-                theme::tabular(fastframe_fonts::Weight::Medium, 12.0),
+                theme::tabular(fastframe_fonts::Weight::Medium, 13.5),
                 if lit { palette.text } else { palette.dim },
             )
         });
-        let right_margin = count_galley.as_ref().map_or(10.0, |g| g.size().x + 16.0);
-        let text_x = pill.left() + 38.0;
+        let right_margin = count_galley.as_ref().map_or(12.0, |g| g.size().x + 18.0);
+        let text_x = pill.left() + 42.0;
         let max_label_w = (pill.right() - right_margin - text_x).max(0.0);
         let galley = super::accounts::single_line(
             ui,
             &label,
             if lit {
-                theme::semibold(13.5)
+                theme::semibold(14.5)
             } else {
-                theme::medium(13.5)
+                theme::medium(14.5)
             },
             fg,
             max_label_w,
@@ -487,9 +537,9 @@ fn show_list_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     );
 }
 
-/// One destination: its icon on a rounded plate, lit as the selected chat
-/// row is while the window shows it, with its name and shortcut in the
-/// tooltip, in a cell `height` points tall.
+/// One WhatsApp Web rail destination: circular active/hover disc, crisp icon,
+/// unread pill badge on Chats/Archived, and green dot on Status when unviewed
+/// updates exist.
 fn destination_button(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -498,17 +548,21 @@ fn destination_button(
     height: f32,
 ) {
     let lit = destination.lit(app);
-    let mut badge = 0;
+    let mut badge: u32 = 0;
+    let mut dot = false;
     let (icon, stop, label) = match destination {
-        Destination::Chats => (
-            Icon::MessageCircle,
-            Stop::Chats,
-            format!(
-                "{} ({})",
-                gettext(app.locale, "Chats"),
-                super::keys::label("Ctrl+Shift+1")
-            ),
-        ),
+        Destination::Chats => {
+            badge = app.unread_chat_count();
+            (
+                Icon::MessageCircle,
+                Stop::Chats,
+                format!(
+                    "{} ({})",
+                    gettext(app.locale, "Chats"),
+                    super::keys::label("Ctrl+Shift+1")
+                ),
+            )
+        }
         Destination::Calls => (
             Icon::Phone,
             Stop::Calls,
@@ -518,10 +572,23 @@ fn destination_button(
                 super::keys::label("Ctrl+Shift+2")
             ),
         ),
+        Destination::Status => {
+            dot = app.unviewed_status_authors() > 0;
+            (
+                Icon::Status,
+                Stop::Status,
+                gettext(app.locale, "Status").into_owned(),
+            )
+        }
         Destination::Music => (
             Icon::Music,
             Stop::Music,
             gettext(app.locale, "Music").into_owned(),
+        ),
+        Destination::Ai => (
+            Icon::AiRing,
+            Stop::Ai,
+            gettext(app.locale, "Meta AI").into_owned(),
         ),
         Destination::Starred => (
             Icon::Star,
@@ -529,7 +596,6 @@ fn destination_button(
             gettext(app.locale, "Starred messages").into_owned(),
         ),
         Destination::Archived => {
-            // The count the Archived chip carried: archived chats unread.
             badge = app.archived_unread() as u32;
             (
                 Icon::Archive,
@@ -542,7 +608,6 @@ fn destination_button(
             Stop::Locked,
             gettext(app.locale, "Locked").into_owned(),
         ),
-        // Same as before the rail: the label says what the click does now.
         Destination::Settings => (
             Icon::Settings,
             Stop::Settings,
@@ -559,6 +624,7 @@ fn destination_button(
         .interact(plate, destination_id(destination), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, plate, PLATE / 2.0);
     let spoken = if badge > 0 {
         format!("{label}, {badge}")
     } else {
@@ -574,15 +640,32 @@ fn destination_button(
     });
     if ui.is_rect_visible(plate) {
         let hovered = response.hovered() || response.has_focus();
+        let hover_t = crate::motion::hover(ui.ctx(), response.id.with("hover"), hovered);
         if lit {
-            widgets::highlight_card(ui, palette, plate, palette.surface_active);
-        } else if hovered {
-            widgets::highlight_card(ui, palette, plate, palette.surface_hover);
+            let active_fill = if palette.dark {
+                palette.surface_active
+            } else {
+                egui::Color32::from_rgb(0xe7, 0xe5, 0xe3)
+            };
+            ui.painter()
+                .circle_filled(plate.center(), PLATE / 2.0, active_fill);
+        } else if hover_t > 0.001 {
+            ui.painter().circle_filled(
+                plate.center(),
+                PLATE / 2.0,
+                palette.surface_hover.gamma_multiply(hover_t),
+            );
         }
-        let tint = if lit || hovered {
+        let tint = if destination == Destination::Ai {
+            if palette.dark {
+                egui::Color32::from_rgb(0x9b, 0x87, 0xff)
+            } else {
+                egui::Color32::from_rgb(0x6c, 0x5c, 0xe7)
+            }
+        } else if lit {
             palette.text
         } else {
-            palette.secondary
+            theme::blend(palette.secondary, palette.text, hover_t)
         };
         let scale = if response.is_pointer_button_down_on() {
             0.92
@@ -591,14 +674,36 @@ fn destination_button(
         };
         theme::paint_icon(ui, icon, plate, ICON * scale, tint);
         if badge > 0 {
-            widgets::unread_indicator(
-                ui,
-                palette,
-                plate.right_top() + vec2(-3.0, 5.0),
-                badge,
-                false,
-                false,
+            let text = if badge > 99 {
+                "99+".to_owned()
+            } else {
+                badge.to_string()
+            };
+            let fg = if palette.dark {
+                palette.on_accent
+            } else {
+                egui::Color32::WHITE
+            };
+            let galley = ui
+                .painter()
+                .layout_no_wrap(text, theme::bold(10.0), fg);
+            let pill_w = (galley.size().x + 9.0).max(17.0);
+            let pill_h = 16.0;
+            let center = pos2(plate.right() - 4.0, plate.top() + 6.0);
+            let pill = Rect::from_center_size(center, vec2(pill_w, pill_h));
+            ui.painter().rect_filled(
+                pill.expand(1.5),
+                (pill_h + 3.0) / 2.0,
+                palette.rail(),
             );
+            ui.painter()
+                .rect_filled(pill, pill_h / 2.0, palette.wa_brand());
+            ui.painter()
+                .galley(pill.center() - galley.size() / 2.0, galley, fg);
+        } else if dot {
+            let at = pos2(plate.right() - 6.0, plate.top() + 8.0);
+            ui.painter().circle_filled(at, 5.5, palette.rail());
+            ui.painter().circle_filled(at, 3.8, palette.wa_brand());
         }
     }
     let response = response.on_hover_text(label).tab_stop(stop);
@@ -629,7 +734,9 @@ mod tests {
             [
                 Destination::Chats,
                 Destination::Calls,
+                Destination::Status,
                 Destination::Music,
+                Destination::Ai,
                 Destination::Starred,
                 Destination::Archived,
                 Destination::Locked,
@@ -647,8 +754,12 @@ mod tests {
         assert_eq!(lit(&app), [Destination::Starred]);
         app.page = Page::Calls;
         assert_eq!(lit(&app), [Destination::Calls]);
+        app.page = Page::Status;
+        assert_eq!(lit(&app), [Destination::Status]);
         app.page = Page::Music;
         assert_eq!(lit(&app), [Destination::Music]);
+        app.page = Page::Ai;
+        assert_eq!(lit(&app), [Destination::Ai]);
         app.page = Page::Wallpaper;
         assert_eq!(lit(&app), [Destination::Settings]);
     }

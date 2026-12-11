@@ -73,9 +73,9 @@ pub fn sidebar_profile_row(app: &mut App, ui: &mut egui::Ui, avatar_size: f32) -
     let width = ui.available_width();
     let response = ui
         .push_id(button_id(), |ui| {
-            let (rect, response) = ui.allocate_exact_size(vec2(width, 40.0), Sense::click());
+            let (rect, response) = ui.allocate_exact_size(vec2(width, 46.0), Sense::click());
             theme::reveal_focus(&response);
-            theme::focus_outline(ui, response.id, rect.shrink2(vec2(8.0, 2.0)), 10.0);
+            theme::focus_outline(ui, response.id, rect.shrink2(vec2(8.0, 2.0)), 12.0);
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
             });
@@ -89,7 +89,7 @@ pub fn sidebar_profile_row(app: &mut App, ui: &mut egui::Ui, avatar_size: f32) -
                     let pill = rect.shrink2(vec2(8.0, 2.0));
                     ui.painter().rect_filled(
                         pill,
-                        CornerRadius::same(10),
+                        CornerRadius::same(12),
                         palette.tint(if palette.dark { 0.08 } else { 0.06 } * hover_t),
                     );
                 }
@@ -106,14 +106,14 @@ pub fn sidebar_profile_row(app: &mut App, ui: &mut egui::Ui, avatar_size: f32) -
                 }
                 let dots_rect = Rect::from_center_size(
                     pos2(rect.right() - 22.0, rect.center().y),
-                    Vec2::splat(16.0),
+                    Vec2::splat(18.0),
                 );
-                theme::paint_icon(ui, Icon::Ellipsis, dots_rect, 15.0, palette.secondary);
-                let text_x = av_rect.right() + 10.0;
+                theme::paint_icon(ui, Icon::Ellipsis, dots_rect, 17.0, palette.secondary);
+                let text_x = av_rect.right() + 11.0;
                 let max_w = (dots_rect.left() - 6.0 - text_x).max(0.0);
                 let short_label = gettext(app.locale, "You").into_owned();
                 let galley =
-                    single_line(ui, &short_label, theme::medium(13.5), palette.text, max_w);
+                    single_line(ui, &short_label, theme::medium(14.5), palette.text, max_w);
                 ui.painter().galley(
                     pos2(text_x, rect.center().y - galley.size().y / 2.0),
                     galley,

@@ -28,15 +28,21 @@ pub(super) fn menu(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     if !crate::blocking::eligible(chat, app.me.as_deref(), app.me_lid.as_deref()) {
         return;
     }
-    if widgets::menu_item_enabled(
-        ui,
-        &app.palette,
-        Some(Icon::Ban),
-        &label(app, chat),
-        app.is_connected() && app.blocklist.editable(),
-    ) {
-        app.actions
-            .push(confirm(chat, !app.blocklist.contains(chat), false));
+    let blocked = app.blocklist.contains(chat);
+    let enabled = app.is_connected() && app.blocklist.editable();
+    let clicked = if blocked {
+        widgets::menu_item_enabled(ui, &app.palette, Some(Icon::Ban), &label(app, chat), enabled)
+    } else {
+        widgets::menu_item_danger_enabled(
+            ui,
+            &app.palette,
+            Some(Icon::Ban),
+            &label(app, chat),
+            enabled,
+        )
+    };
+    if clicked {
+        app.actions.push(confirm(chat, !blocked, false));
     }
 }
 

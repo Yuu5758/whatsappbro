@@ -52,6 +52,7 @@ mod early_events;
 use early_events::WaitingReaction;
 mod favorite_chats;
 mod group_admin;
+mod hatch;
 mod interactive;
 mod link_preview;
 mod link_preview_setting;
@@ -61,6 +62,7 @@ mod poll_history;
 mod polls;
 mod prefetch;
 mod star_recovery;
+mod statuses;
 mod sticker_pace;
 mod stickers;
 #[cfg(test)]
@@ -1093,6 +1095,11 @@ pub async fn run(
         older_ids_match: false,
         interactive_sending: HashMap::new(),
         awaiting_ack: HashMap::new(),
+        ai_bots: HashMap::new(),
+        ai_bots_loading: false,
+        wasa_secrets: HashMap::new(),
+        hatch_identity: None,
+        hatch_bootstrapped: false,
         send_turns: HashMap::new(),
         receipts_watch: None,
         receipts_pruned: Instant::now(),
@@ -1103,6 +1110,7 @@ pub async fn run(
     worker.load_state();
     worker.backfill();
     worker.backfill_lottie_stickers();
+    worker.backfill_sound_stickers();
     worker.backfill_media_albums();
     worker.backfill_video_notes();
     worker.backfill_view_once();
@@ -1110,6 +1118,7 @@ pub async fn run(
     worker.backfill_hd_copies();
     worker.backfill_group_status_mentions();
     worker.backfill_interactive();
+    worker.backfill_bot_replies();
     worker.adopt_broadcast_lists();
     worker.relocate_media();
     discard_attachment_staging(&worker.dirs.media_cache_dir());
@@ -1533,6 +1542,15 @@ struct Worker {
     /// whose first ack's server time replaces their local stamp, and direct
     /// disappearing-timer changes, which are written only once accepted.
     awaiting_ack: HashMap<String, AwaitingAck>,
+    /// Known Muse AI / Meta AI bot profiles keyed by JID.
+    ai_bots: HashMap<ChatId, crate::model::AiBot>,
+    ai_bots_loading: bool,
+    /// Active WASA root secrets keyed by bot JID (e.g. Hatch `1807055946647697@bot`).
+    wasa_secrets: HashMap<ChatId, hatch::WasaRootSecret>,
+    /// Cached Meta Hatch / Muse identity (real name + encrypted avatar descriptor).
+    hatch_identity: Option<hatch::HatchIdentity>,
+    /// Whether `channel.bootstrap` has been sent on the current connection.
+    hatch_bootstrapped: bool,
     /// Per chat, resolved when the attachment queued last has gone out.
     send_turns: HashMap<ChatId, oneshot::Receiver<()>>,
     /// The group message whose "Message info" is open.
@@ -2597,6 +2615,32 @@ impl Worker {
                 .map(|contact| (contact.id.clone(), contact))
                 .collect();
         }
+        if let Some(raw) = self
+            .archive
+            .meta(hatch::WASA_SECRETS_META_KEY)
+            .ok()
+            .flatten()
+            && let Ok(secrets) = serde_json::from_str::<HashMap<ChatId, hatch::WasaRootSecret>>(&raw)
+        {
+            self.wasa_secrets = secrets;
+        }
+        if let Some(raw) = self
+            .archive
+            .meta(hatch::HATCH_IDENTITY_META_KEY)
+            .ok()
+            .flatten()
+            && let Ok(identity) = serde_json::from_str::<hatch::HatchIdentity>(&raw)
+        {
+            if !identity.name.is_empty()
+                && let Ok(Some(chat)) = self.archive.chat(bot_replies::HATCH_BOT_FBID_JID)
+                && chat.name != identity.name
+            {
+                let _ = self
+                    .archive
+                    .rename_chat(bot_replies::HATCH_BOT_FBID_JID, &identity.name);
+            }
+            self.hatch_identity = Some(identity);
+        }
         self.retry_confirmed_message_removals();
         if self.me_pn.is_some() || self.me_lid.is_some() {
             self.emit(self.me_event());
@@ -2604,6 +2648,7 @@ impl Worker {
         self.emit(Event::LinkPreviewsDisabled(self.link_previews_disabled));
         self.emit(Event::Contacts(self.contacts.values().cloned().collect()));
         self.emit_chats();
+        self.emit_statuses();
     }
 
     /// Measures the media cache off the runtime, emptying it first when
@@ -2767,6 +2812,112 @@ impl Worker {
         }
         if updated > 0 {
             log::info!("reclassified {updated} archived Lottie stickers");
+            self.emit_chats();
+        }
+    }
+
+    /// Reclassify previously unsupported WhatsApp sound stickers
+    /// (`audioStickerMessage`) without replaying the entire message archive.
+    fn backfill_sound_stickers(&mut self) {
+        const KEY: &str = "sound_stickers";
+        if self.archive.meta(KEY).ok().flatten().as_deref() == Some("1") {
+            return;
+        }
+        let rows = match self.archive.unsupported_with_raw() {
+            Ok(rows) => rows,
+            Err(error) => {
+                log::warn!("could not read archived sound stickers: {error}");
+                return;
+            }
+        };
+        let mut updated = 0;
+        let mut failed = false;
+        for (chat, id, raw) in rows {
+            let Ok(message) = wa::Message::decode_from_slice(&raw) else {
+                continue;
+            };
+            if !message.get_base_message().audio_sticker_message.is_set() {
+                continue;
+            }
+            let Some(content @ Content::Sticker { .. }) = classify(&message) else {
+                continue;
+            };
+            let Some(old) = self.archive.message(&chat, &id).ok().flatten() else {
+                continue;
+            };
+            if old.edited {
+                continue;
+            }
+            match self.archive.set_content(&chat, &id, &content, false) {
+                Ok(true) => updated += 1,
+                Ok(false) => {}
+                Err(error) => {
+                    log::warn!("could not reclassify archived sound sticker: {error}");
+                    failed = true;
+                }
+            }
+        }
+        if !failed && let Err(error) = self.archive.set_meta(KEY, "1") {
+            log::warn!("could not mark sound sticker archive migration complete: {error}");
+        }
+        if updated > 0 {
+            log::info!("reclassified {updated} archived sound stickers");
+            self.emit_chats();
+        }
+    }
+
+    /// Re-derives archived Meta AI / Muse AI replies whose raw protobuf holds a
+    /// unified response or rich response that earlier builds stored as
+    /// `Unsupported: Meta AI reply` or plain text instead of rich interactive
+    /// cards (including rows tagged `edited` by streaming).
+    fn backfill_bot_replies(&mut self) {
+        const KEY: &str = "bot_replies_v2";
+        if self.archive.meta(KEY).ok().flatten().as_deref() == Some("1") {
+            return;
+        }
+        let rows = match self.archive.bot_reply_rows_with_raw() {
+            Ok(rows) => rows,
+            Err(error) => {
+                log::warn!("could not read archived bot replies for backfill: {error}");
+                return;
+            }
+        };
+        let mut updated = 0;
+        for (chat, id, raw) in rows {
+            let Ok(message) = wa::Message::decode_from_slice(&raw) else {
+                continue;
+            };
+            let base = message.get_base_message();
+            let is_rich = base.rich_response_message.is_set();
+            let Some(mut content) = classify(&message) else {
+                continue;
+            };
+            let Ok(Some(existing)) = self.archive.message(&chat, &id) else {
+                continue;
+            };
+            if matches!(existing.content, Content::Revoked) {
+                continue;
+            }
+            content.keep_local_paths(&existing.content);
+            let was_unsupported = matches!(existing.content, Content::Unsupported { .. });
+            let now_supported = !matches!(content, Content::Unsupported { .. });
+            let upgraded_rich = is_rich && now_supported && content != existing.content;
+            let clear_edited = is_rich && existing.edited;
+            if !(was_unsupported && now_supported) && !upgraded_rich && !clear_edited {
+                continue;
+            }
+            let edited = if is_rich { false } else { existing.edited };
+            if self
+                .archive
+                .set_content(&chat, &id, &content, edited)
+                .unwrap_or(false)
+            {
+                updated += 1;
+            }
+        }
+        let _ = self.archive.set_meta(KEY, "1");
+        if updated > 0 {
+            log::info!("re-derived {updated} archived AI bot replies");
             self.emit_chats();
         }
     }
@@ -3783,6 +3934,17 @@ impl Worker {
         if id == self.me() {
             return "You".to_owned();
         }
+        if id == bot_replies::HATCH_BOT_FBID_JID
+            && let Some(identity) = self.hatch_identity.as_ref()
+            && !identity.name.is_empty()
+        {
+            return identity.name.clone();
+        }
+        if let Some(bot) = self.ai_bots.get(id)
+            && !bot.name.is_empty()
+        {
+            return bot.name.clone();
+        }
         if let Some(name) = self
             .contacts
             .get(id)
@@ -4206,6 +4368,11 @@ impl Worker {
                 self.recover_first_names();
                 self.recover_stars();
                 self.recover_link_previews();
+                self.hatch_bootstrapped = false;
+                self.sync_wasa_secrets();
+                self.load_ai_bots();
+                self.emit_status_privacy();
+                self.emit_statuses();
                 let _ = self.archive.retry_poll_votes();
                 self.pump_poll_votes();
                 if let Some(client) = self.client.clone() {
@@ -4589,6 +4756,11 @@ impl Worker {
                 self.emit_chat(&chat);
             }
             E::HistorySync(lazy) => self.on_history_sync(lazy).await,
+            E::StatusPrivacyUpdate(update) => {
+                self.emit(Event::StatusPrivacy(statuses::summarize_privacy(Some(
+                    &update.action,
+                ))));
+            }
             E::DisappearingModeChanged(update) => {
                 // This is a contact's default for new conversations, not a
                 // timer change in an existing chat. Per-chat changes arrive
@@ -4887,6 +5059,16 @@ impl Worker {
             ReceiptType::Read => Delivery::Read,
             ReceiptType::Played => Delivery::Played,
             ReceiptType::ReadSelf | ReceiptType::PlayedSelf => {
+                if receipt.source.chat.is_status_broadcast() {
+                    for id in &receipt.message_ids {
+                        if self.archive.mark_status_viewed(id).unwrap_or(false)
+                            && let Ok(Some(item)) = self.archive.status_by_id(id)
+                        {
+                            self.emit(Event::StatusUpdated(item));
+                        }
+                    }
+                    return;
+                }
                 let played = receipt.r#type == ReceiptType::PlayedSelf;
                 // The receipt time is when the phone read, not the position
                 // it read through. A delayed receipt must leave newer messages.
@@ -5165,7 +5347,8 @@ impl Worker {
 
     fn ingest(&mut self, message: &Arc<wa::Message>, info: &MessageInfo) {
         self.learn_source(&info.source);
-        if info.source.chat.is_status_broadcast() {
+        if info.source.chat.is_status_broadcast() || info.is_status_stanza {
+            self.ingest_status(message, info);
             return;
         }
         let Some(chat) = self.message_chat(info) else {
@@ -5226,6 +5409,16 @@ impl Worker {
 
         if let Some(protocol) = base.protocol_message.as_option() {
             use wa::message::protocol_message::Type;
+            if protocol.r#type == Some(Type::AI_METADATA_OPERATION) {
+                if let Some(sync) = protocol
+                    .ai_metadata_operation
+                    .as_option()
+                    .and_then(|op| op.hatch_metadata_sync.as_option())
+                {
+                    self.handle_hatch_metadata_sync(sync);
+                }
+                return;
+            }
             if protocol.r#type == Some(Type::EPHEMERAL_SETTING) {
                 if list.is_some() {
                     return;
@@ -5302,10 +5495,22 @@ impl Worker {
                         if let Some(existing) = &existing {
                             content.keep_local_paths(&existing.content);
                         }
-                        if let Ok(true) = self
-                            .archive
-                            .set_edited_content(&chat, &target, &content, &mentions)
+                        let updated = if info.bot_info.is_some()
+                            || crate::model::is_bot_jid(&chat)
+                            || edited.get_base_message().rich_response_message.is_set()
                         {
+                            // Streaming AI response chunks update the target bubble
+                            // and its raw protobuf without tagging it as user-edited.
+                            let raw = edited.encode_to_vec();
+                            self.archive
+                                .set_content_and_raw(&chat, &target, &content, false, Some(&raw))
+                                .unwrap_or(false)
+                        } else {
+                            self.archive
+                                .set_edited_content(&chat, &target, &content, &mentions)
+                                .unwrap_or(false)
+                        };
+                        if updated {
                             self.emit_message(&chat, &target);
                             self.emit_chat(&chat);
                             self.media_changed(
@@ -5914,7 +6119,10 @@ impl Worker {
         self.learn_source(&info.source);
         // The sender marks internal traffic, such as reactions and protocol
         // messages, as not worth a placeholder.
-        if info.source.chat.is_status_broadcast() || mode == wa_events::DecryptFailMode::Hide {
+        if info.source.chat.is_status_broadcast()
+            || info.is_status_stanza
+            || mode == wa_events::DecryptFailMode::Hide
+        {
             return;
         }
         let from_me = info.source.is_from_me;
@@ -6282,7 +6490,7 @@ impl Worker {
         let compressed = lazy.compressed_bytes().clone();
         let parsed = tokio::task::spawn_blocking(move || parse_history(&compressed)).await;
         match parsed {
-            Ok(Ok(parsed)) => {
+            Ok(Ok((parsed, history_statuses))) => {
                 if on_demand {
                     log::info!(
                         "poll recovery: on-demand history received; chats={}, messages={}, standalone_votes={}",
@@ -6310,6 +6518,7 @@ impl Worker {
                     }
                 }
                 let filed = self.apply_history(parsed, !on_demand);
+                self.ingest_history_statuses(history_statuses);
                 if on_demand {
                     self.answer_older(filed, session.as_deref());
                 }
@@ -8841,6 +9050,32 @@ impl Worker {
                     }
                 }
             }
+            Command::LoadAiBots => self.load_ai_bots(),
+            Command::AiBotsLoaded { bots, error } => self.ai_bots_loaded(bots, error),
+            Command::WasaSecretsLoaded { secrets } => self.wasa_secrets_loaded(secrets),
+            Command::LoadStatuses => {
+                self.emit_status_privacy();
+                self.emit_statuses();
+            }
+            Command::MarkStatusViewed { author, id } => self.mark_status_viewed(author, id),
+            Command::DownloadStatusMedia { id } => self.download_status_media(id),
+            Command::StatusMediaDownloaded { id, result } => {
+                self.status_media_downloaded(id, result);
+            }
+            Command::PostTextStatus {
+                text,
+                background_argb,
+                font,
+            } => self.post_text_status(text, background_argb, font),
+            Command::PostMediaStatus { path, caption } => self.post_media_status(path, caption),
+            Command::StatusPosted { item, raw } => self.status_posted(item, raw),
+            Command::StatusPostFailed { error } => self.status_post_failed(error),
+            Command::DeleteStatus { id } => self.delete_status(id),
+            Command::ReplyToStatus {
+                author,
+                status_id,
+                text,
+            } => self.reply_to_status(author, status_id, text),
             Command::ChannelMutes(mutes) => {
                 for (chat, muted) in mutes {
                     let Ok(Some(known)) = self.archive.chat(&chat) else {
@@ -9087,6 +9322,16 @@ impl Worker {
                     confirmed_download(path, saved)
                 });
                 self.emit(Event::Motion {
+                    chat,
+                    message: id,
+                    result,
+                });
+            }
+            Command::DownloadStickerAudio { chat, message } => {
+                self.download_sticker_audio(chat, message);
+            }
+            Command::StickerAudioDownloaded { chat, id, result } => {
+                self.emit(Event::StickerAudio {
                     chat,
                     message: id,
                     result,
@@ -9695,6 +9940,7 @@ impl Worker {
             thumbnail,
         };
         self.store_message(row, Some(message.encode_to_vec()), None);
+        let extra = self.outgoing_options_for(&chat);
         tokio::spawn(send_outgoing(
             client,
             self.commands.clone(),
@@ -9704,6 +9950,7 @@ impl Worker {
             message,
             expiration,
             None,
+            extra,
         ));
     }
 
@@ -9813,6 +10060,7 @@ impl Worker {
             thumbnail: None,
         };
         self.store_message(row, Some(message.encode_to_vec()), None);
+        let extra = self.outgoing_options_for(&chat);
         tokio::spawn(send_outgoing(
             client,
             self.commands.clone(),
@@ -9822,6 +10070,7 @@ impl Worker {
             message,
             expiration,
             None,
+            extra,
         ));
     }
 
@@ -9896,6 +10145,7 @@ impl Worker {
             // A batch is already going: these follow it, in order.
             return;
         };
+        let extra = self.outgoing_options_for(&to_chat);
         tokio::spawn(send_outgoing(
             client,
             self.commands.clone(),
@@ -9905,6 +10155,7 @@ impl Worker {
             message,
             expiration,
             None,
+            extra,
         ));
     }
 
@@ -9922,6 +10173,7 @@ impl Worker {
             return;
         };
         let (to_chat, jid, message, expiration) = job;
+        let extra = self.outgoing_options_for(&to_chat);
         tokio::spawn(send_outgoing(
             client,
             self.commands.clone(),
@@ -9931,6 +10183,7 @@ impl Worker {
             message,
             expiration,
             None,
+            extra,
         ));
     }
 
@@ -10469,6 +10722,16 @@ impl Worker {
                 media.url = None;
                 return Some(Box::new(media.clone()));
             }
+            if let Some(media) = fresh_base
+                .audio_sticker_message
+                .as_option_mut()
+                .and_then(|wrapper| wrapper.message.as_option_mut())
+                .and_then(|inner| inner.sticker_message.as_option_mut())
+            {
+                media.direct_path = Some(direct);
+                media.url = None;
+                return Some(Box::new(media.clone()));
+            }
             None
         };
         let dir = self.download_dir(&chat);
@@ -10624,6 +10887,76 @@ impl Worker {
         });
     }
 
+    /// Downloads a sound sticker's embedded `audioMessage` track into the cache.
+    fn download_sticker_audio(&mut self, chat: ChatId, id: String) {
+        /// Matches WhatsApp Web's `MAX_STICKER_AUDIO_BYTES` (1 MB).
+        const MAX_STICKER_AUDIO_BYTES: u64 = 1_000_000;
+        let extracted = self
+            .archive
+            .raw(&chat, &id)
+            .ok()
+            .flatten()
+            .and_then(|raw| wa::Message::decode_from_slice(&raw).ok())
+            .and_then(|msg| {
+                let sticker = sticker_of(msg.get_base_message())?;
+                let audio = sticker_audio_of(sticker)?.clone();
+                let hash = sticker_hash(sticker.file_sha256.as_deref(), None);
+                Some((audio, hash))
+            });
+        let (client, audio, hash) = match (self.client.clone(), extracted) {
+            (Some(client), Some((audio, hash)))
+                if audio.file_length.unwrap_or(0) <= MAX_STICKER_AUDIO_BYTES =>
+            {
+                (client, audio, hash)
+            }
+            (client, extracted) => {
+                let error = match (client, extracted) {
+                    (None, _) => "Not connected to WhatsApp",
+                    (_, None) => "Sticker sound data is missing",
+                    _ => "Sticker sound exceeds 1 MB limit",
+                };
+                self.emit(Event::StickerAudio {
+                    chat,
+                    message: id,
+                    result: Err(error.to_owned()),
+                });
+                return;
+            }
+        };
+        let dir = self.dirs.media_cache_dir();
+        let stickers_dir = self.dirs.saved_sticker_dir();
+        let mime = audio
+            .mimetype
+            .clone()
+            .unwrap_or_else(|| "audio/ogg; codecs=opus".to_owned());
+        let path = media_path(&dir, &chat, &format!("{id}-sound"), &mime, None);
+        if path.is_file() {
+            if let Some(hash) = hash.as_deref() {
+                let _ = super::sticker_store::save_sound(&stickers_dir, hash, &mime, &path);
+            }
+            self.emit(Event::StickerAudio {
+                chat,
+                message: id,
+                result: Ok(path),
+            });
+            return;
+        }
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let result = with_attachment_deadline(
+                attachment_deadline(audio.file_length),
+                download_attachment(&client, &audio, &dir, &path, MAX_STICKER_AUDIO_BYTES),
+            )
+            .await;
+            if let Ok(saved) = &result
+                && let Some(hash) = hash.as_deref()
+            {
+                let _ = super::sticker_store::save_sound(&stickers_dir, hash, &mime, saved);
+            }
+            let _ = commands.send(Command::StickerAudioDownloaded { chat, id, result });
+        });
+    }
+
     /// Files the result and releases any picker request that started it.
     fn downloaded(
         &mut self,
@@ -10668,12 +11001,26 @@ impl Worker {
                 .insert((chat.clone(), id.clone()));
         }
         let result_ok = result.is_ok();
+        let prefetch_sound_for = (result_ok && card.is_none()).then(|| {
+            let is_sound = self
+                .archive
+                .raw(&chat, &id)
+                .ok()
+                .flatten()
+                .and_then(|raw| wa::Message::decode_from_slice(&raw).ok())
+                .and_then(|msg| sticker_of(msg.get_base_message()).and_then(sticker_audio_of).map(|_| ()))
+                .is_some();
+            is_sound.then(|| (chat.clone(), id.clone()))
+        }).flatten();
         self.emit(Event::Media {
             card,
             chat,
             message: id,
             result,
         });
+        if let Some((sound_chat, sound_id)) = prefetch_sound_for {
+            self.download_sticker_audio(sound_chat, sound_id);
+        }
         if retried && !for_picker && result_ok {
             self.emit_stickers();
         }
@@ -10884,6 +11231,18 @@ impl Worker {
         }
         if id.ends_with("@newsletter") {
             self.fetch_channel_avatar(id, full);
+            return;
+        }
+        if id == bot_replies::HATCH_BOT_FBID_JID {
+            if let Some(media) = self
+                .hatch_identity
+                .as_ref()
+                .and_then(|h| h.secure_image.clone())
+            {
+                self.spawn_hatch_avatar_download(media);
+                return;
+            }
+            self.maybe_bootstrap_hatch();
             return;
         }
         // Try both of our ids for our profile picture.
@@ -11944,13 +12303,76 @@ impl Worker {
         };
         let commands = self.commands.clone();
         let dir = self.dirs.media_cache_dir();
+        let stickers_dir = self.dirs.saved_sticker_dir();
         let me = self.me();
+        let stem_hash = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(str::to_owned);
+        let file_hash = stem_hash.or_else(|| {
+            std::fs::read(&path)
+                .ok()
+                .map(|bytes| super::sticker_store::content_hash(&bytes))
+        });
+        let cached_sound = file_hash
+            .as_deref()
+            .and_then(|hash| super::sticker_store::sound_path(&stickers_dir, hash));
+        let archived_audio = if cached_sound.is_none() {
+            file_hash
+                .as_deref()
+                .and_then(|hash| self.archived_sticker_audio(hash))
+        } else {
+            None
+        };
         tokio::spawn(async move {
             let outcome = async {
                 let bytes = tokio::fs::read(&path)
                     .await
                     .map_err(|error| error.to_string())?;
-                let prepared = prepare_sticker(&client, bytes).await?;
+                let sound = if let Some((sound_path, mime)) = cached_sound {
+                    tokio::fs::read(&sound_path)
+                        .await
+                        .ok()
+                        .map(|audio_bytes| (audio_bytes, mime.to_owned(), None, sound_path))
+                } else if let Some(audio) = archived_audio {
+                    const MAX_STICKER_AUDIO_BYTES: u64 = 1_000_000;
+                    let mime = audio
+                        .mimetype
+                        .clone()
+                        .unwrap_or_else(|| "audio/ogg; codecs=opus".to_owned());
+                    let hash = file_hash
+                        .clone()
+                        .unwrap_or_else(|| super::sticker_store::content_hash(&bytes));
+                    let tmp = media_path(&dir, &chat, &format!("{hash}-sound"), &mime, None);
+                    match with_attachment_deadline(
+                        attachment_deadline(audio.file_length),
+                        download_attachment(&client, &audio, &dir, &tmp, MAX_STICKER_AUDIO_BYTES),
+                    )
+                    .await
+                    {
+                        Ok(downloaded) => {
+                            let saved = super::sticker_store::save_sound(
+                                &stickers_dir,
+                                &hash,
+                                &mime,
+                                &downloaded,
+                            )
+                            .unwrap_or(downloaded);
+                            tokio::fs::read(&saved)
+                                .await
+                                .ok()
+                                .map(|audio_bytes| (audio_bytes, mime, audio.seconds, saved))
+                        }
+                        Err(error) => {
+                            log::warn!("could not fetch archived sound sticker audio: {error}");
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                let prepared = prepare_sticker(&client, bytes, sound).await?;
                 quoted_outbound(&client, &chat, &me, &dir, prepared, None, Vec::new(), quote).await
             }
             .await;
@@ -12065,6 +12487,7 @@ impl Worker {
         let raw = attachment_archive_raw(&message);
         let id = row.id.clone();
         self.store_message(row, Some(raw), None);
+        let extra = self.outgoing_options_for(&chat);
         tokio::spawn(send_outgoing(
             client,
             self.commands.clone(),
@@ -12074,7 +12497,291 @@ impl Worker {
             message,
             expiration,
             done,
+            extra,
         ));
+    }
+
+    fn outgoing_options_for(&self, chat: &str) -> OutgoingOptions {
+        let bot = self.ai_bots.get(chat);
+        let hatch_secret = if chat == bot_replies::HATCH_BOT_FBID_JID {
+            self.wasa_secrets.get(chat).cloned()
+        } else {
+            None
+        };
+        OutgoingOptions {
+            bot_persona_id: bot.and_then(|b| b.persona_id.clone()),
+            bot_is_muse: bot.is_some_and(|b| b.is_muse),
+            hatch_secret,
+            me_lid: self.me_lid.clone(),
+            force_refresh: false,
+        }
+    }
+
+    /// Syncs WASA root secrets from `regular_high` AppState so outbound Hatch
+    /// messages can be wrapped in `secretEncryptedMessage` and inbound
+    /// `<enc type="msmsg">` replies decrypt automatically.
+    fn sync_wasa_secrets(&mut self) {
+        let Some(client) = self.connected_client() else {
+            return;
+        };
+        let cached = self.wasa_secrets.clone();
+        let me_lid = self
+            .me_lid
+            .clone()
+            .or_else(|| client.lid().map(|j| j.to_non_ad_string()));
+        let me_pn = self
+            .me_pn
+            .clone()
+            .or_else(|| client.pn().map(|j| j.to_non_ad_string()));
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            if !cached.is_empty() {
+                hatch::seed_msg_secrets_store(&client, &cached, me_lid.as_deref(), me_pn.as_deref())
+                    .await;
+            }
+            match hatch::sync_wasa_root_secrets(&client, me_lid.as_deref(), me_pn.as_deref()).await
+            {
+                Ok(secrets) if !secrets.is_empty() => {
+                    let list = secrets
+                        .into_iter()
+                        .map(|(chat, s)| (chat, s.target_id, s.secret, s.epoch))
+                        .collect();
+                    let _ = commands.send(Command::WasaSecretsLoaded { secrets: list });
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    log::debug!("WASA root secret sync unavailable: {error}");
+                }
+            }
+        });
+        self.maybe_bootstrap_hatch();
+    }
+
+    fn wasa_secrets_loaded(&mut self, secrets: Vec<(ChatId, String, [u8; 32], i64)>) {
+        if secrets.is_empty() {
+            return;
+        }
+        for (chat, target_id, secret, epoch) in secrets {
+            self.wasa_secrets.insert(
+                chat,
+                hatch::WasaRootSecret {
+                    target_id,
+                    secret,
+                    epoch,
+                },
+            );
+        }
+        if let Ok(json) = serde_json::to_string(&self.wasa_secrets) {
+            let _ = self.archive.set_meta(hatch::WASA_SECRETS_META_KEY, &json);
+        }
+        self.maybe_bootstrap_hatch();
+        if self.wasa_secrets.contains_key(bot_replies::HATCH_BOT_FBID_JID)
+            && !self.ai_bots.contains_key(bot_replies::HATCH_BOT_FBID_JID)
+        {
+            self.load_ai_bots();
+        }
+    }
+
+    /// Sends one WASA-encrypted `channel.bootstrap` request to Hatch so it
+    /// pushes `identity.updated` (real assistant name and encrypted avatar).
+    fn maybe_bootstrap_hatch(&mut self) {
+        if self.hatch_bootstrapped {
+            return;
+        }
+        let Some(client) = self.connected_client() else {
+            return;
+        };
+        let Some(root) = self.wasa_secrets.get(bot_replies::HATCH_BOT_FBID_JID).cloned() else {
+            return;
+        };
+        let Some(me_lid) = self
+            .me_lid
+            .clone()
+            .or_else(|| client.lid().map(|j| j.to_non_ad_string()))
+        else {
+            return;
+        };
+        self.hatch_bootstrapped = true;
+        tokio::spawn(async move {
+            if let Err(error) = hatch::send_bootstrap(&client, &me_lid, &root).await {
+                log::debug!("Hatch channel.bootstrap request failed: {error}");
+            }
+        });
+    }
+
+    /// Applies an incoming E2EE `HatchMetadataSync` (`identity.updated`)
+    /// update: persists the real name & encrypted avatar descriptor, renames
+    /// the chat, refreshes the Muse AI list, and downloads the real photo.
+    fn handle_hatch_metadata_sync(&mut self, sync: &wa::HatchMetadataSync) {
+        let Some(update) = hatch::parse_hatch_metadata_sync(sync) else {
+            return;
+        };
+        let mut identity = self.hatch_identity.clone().unwrap_or_default();
+        identity.linked = true;
+        if let Some(name) = update.name.filter(|n| !n.is_empty()) {
+            identity.name = name;
+        }
+        let avatar_updated = if let Some(media) = update.secure_image {
+            let changed = identity.secure_image.as_ref() != Some(&media);
+            identity.secure_image = Some(media);
+            changed
+        } else {
+            false
+        };
+        if let Ok(json) = serde_json::to_string(&identity) {
+            let _ = self.archive.set_meta(hatch::HATCH_IDENTITY_META_KEY, &json);
+        }
+        self.hatch_identity = Some(identity.clone());
+
+        let hatch_id = bot_replies::HATCH_BOT_FBID_JID;
+        if !identity.name.is_empty() {
+            if let Ok(Some(chat)) = self.archive.chat(hatch_id)
+                && chat.name != identity.name
+                && self.archive.rename_chat(hatch_id, &identity.name).is_ok()
+            {
+                self.emit_chat(hatch_id);
+            }
+            if let Some(bot) = self.ai_bots.get_mut(hatch_id) {
+                bot.name = identity.name.clone();
+            } else {
+                self.ai_bots.insert(
+                    hatch_id.to_owned(),
+                    crate::model::AiBot {
+                        jid: hatch_id.to_owned(),
+                        name: identity.name.clone(),
+                        description: Some("Muse AI personal assistant".to_owned()),
+                        product: "Muse AI".to_owned(),
+                        persona_id: None,
+                        avatar_url: None,
+                        emoji: None,
+                        is_muse: true,
+                    },
+                );
+            }
+            let mut bots: Vec<_> = self.ai_bots.values().cloned().collect();
+            bots.sort_by_key(|bot| (!bot.is_muse, bot.jid != bot_replies::META_AI_FBID_JID));
+            self.emit(Event::AiBots {
+                bots,
+                loading: self.ai_bots_loading,
+                error: None,
+            });
+        }
+        if let Some(media) = identity.secure_image
+            && (avatar_updated || last_avatar(&self.avatar_file(hatch_id, false)).is_none())
+        {
+            self.spawn_hatch_avatar_download(media);
+        }
+    }
+
+    fn spawn_hatch_avatar_download(&mut self, media: hatch::HatchSecureMedia) {
+        let Some(client) = self.connected_client() else {
+            return;
+        };
+        let id = bot_replies::HATCH_BOT_FBID_JID.to_owned();
+        let thumb_path = self.avatar_file(&id, false);
+        let full_path = self.avatar_file(&id, true);
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            match hatch::download_hatch_avatar(&client, &media, thumb_path, full_path).await {
+                Ok((thumb, full)) => {
+                    let _ = commands.send(Command::AvatarFetched {
+                        id: id.clone(),
+                        full: false,
+                        path: Some(thumb),
+                    });
+                    let _ = commands.send(Command::AvatarFetched {
+                        id,
+                        full: true,
+                        path: Some(full),
+                    });
+                }
+                Err(error) => {
+                    log::debug!("Hatch avatar download failed: {error}");
+                }
+            }
+        });
+    }
+
+    /// Queries WhatsApp's Hatch/WASS (Muse AI) and first-party Meta AI directories.
+    fn load_ai_bots(&mut self) {
+        if self.ai_bots_loading {
+            return;
+        }
+        let Some(client) = self.connected_client() else {
+            let bots: Vec<_> = self.ai_bots.values().cloned().collect();
+            self.emit(Event::AiBots {
+                bots,
+                loading: false,
+                error: Some("Not connected to WhatsApp".to_owned()),
+            });
+            return;
+        };
+        self.ai_bots_loading = true;
+        let existing: Vec<_> = self.ai_bots.values().cloned().collect();
+        self.emit(Event::AiBots {
+            bots: existing,
+            loading: true,
+            error: None,
+        });
+        let cached_hatch = self.hatch_identity.clone();
+        let has_hatch_chat = self
+            .archive
+            .chat(bot_replies::HATCH_BOT_FBID_JID)
+            .ok()
+            .flatten()
+            .is_some()
+            || self
+                .wasa_secrets
+                .contains_key(bot_replies::HATCH_BOT_FBID_JID);
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let (bots, error) =
+                bot_replies::fetch_ai_bots(&client, cached_hatch, has_hatch_chat).await;
+            let _ = commands.send(Command::AiBotsLoaded { bots, error });
+        });
+    }
+
+    fn ai_bots_loaded(&mut self, mut bots: Vec<crate::model::AiBot>, error: Option<String>) {
+        self.ai_bots_loading = false;
+        self.ai_bots.clear();
+        for bot in &mut bots {
+            if bot.jid == bot_replies::HATCH_BOT_FBID_JID
+                && let Some(identity) = self.hatch_identity.as_ref()
+                && !identity.name.is_empty()
+            {
+                bot.name = identity.name.clone();
+            }
+            self.ai_bots.insert(bot.jid.clone(), bot.clone());
+            // Hydrate existing archived @bot chats whose name was still a raw id
+            // or generic pushname (e.g. `~Meta AI` for Hatch).
+            if let Ok(Some(chat)) = self.archive.chat(&bot.jid)
+                && (chat.name == fallback_name(&bot.jid)
+                    || chat.name.chars().all(|ch| ch.is_ascii_digit())
+                    || (bot.jid == bot_replies::HATCH_BOT_FBID_JID
+                        && matches!(chat.name.as_str(), "Meta AI" | "~Meta AI" | "Muse")))
+                && chat.name != bot.name
+                && self.archive.rename_chat(&bot.jid, &bot.name).is_ok()
+            {
+                self.emit_chat(&bot.jid);
+            }
+            if bot.jid == bot_replies::HATCH_BOT_FBID_JID {
+                self.maybe_bootstrap_hatch();
+                if let Some(media) = self
+                    .hatch_identity
+                    .as_ref()
+                    .and_then(|h| h.secure_image.clone())
+                {
+                    self.spawn_hatch_avatar_download(media);
+                }
+            } else if bot.avatar_url.is_some() {
+                self.fetch_avatar(bot.jid.clone(), false);
+            }
+        }
+        self.emit(Event::AiBots {
+            bots,
+            loading: false,
+            error,
+        });
     }
 
     fn react(&mut self, chat: ChatId, id: String, emoji: String) {
@@ -12332,6 +13039,15 @@ fn apply_ephemeral_expiration(message: &mut wa::Message, expiration: Option<u32>
         .then_some(expiration)
 }
 
+#[derive(Clone, Debug, Default)]
+struct OutgoingOptions {
+    bot_persona_id: Option<String>,
+    bot_is_muse: bool,
+    hatch_secret: Option<hatch::WasaRootSecret>,
+    me_lid: Option<String>,
+    force_refresh: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn send_outgoing(
     client: Arc<Client>,
@@ -12339,17 +13055,69 @@ async fn send_outgoing(
     chat: ChatId,
     jid: Jid,
     id: String,
-    message: wa::Message,
+    mut message: wa::Message,
     ephemeral_expiration: Option<u32>,
     done: Option<oneshot::Sender<()>>,
+    extra: OutgoingOptions,
 ) {
+    let wire_jid = bot_replies::wire_jid_for_send(&jid);
+    if wire_jid.is_bot() {
+        bot_replies::attach_bot_metadata(&mut message, extra.bot_persona_id.as_deref(), &wire_jid);
+    }
+    let bot_nodes = bot_replies::bot_send_stanza_nodes(&wire_jid, extra.bot_is_muse);
+    let is_hatch = wire_jid.to_non_ad_string() == bot_replies::HATCH_BOT_FBID_JID;
+
     let result = async {
-        if jid.is_group() {
+        let mut stanza_type_override: Option<whatsapp_rust::wacore::send::StanzaType> = None;
+        if is_hatch {
+            let me_lid = extra
+                .me_lid
+                .clone()
+                .or_else(|| client.lid().map(|j| j.to_non_ad_string()));
+            let me_pn = client.pn().map(|j| j.to_non_ad_string());
+            let root = match extra.hatch_secret.clone() {
+                Some(secret) => Some(secret),
+                None => {
+                    match hatch::sync_wasa_root_secrets(&client, me_lid.as_deref(), me_pn.as_deref())
+                        .await
+                    {
+                        Ok(secrets) => {
+                            let found = secrets.get(bot_replies::HATCH_BOT_FBID_JID).cloned();
+                            if !secrets.is_empty() {
+                                let list = secrets
+                                    .into_iter()
+                                    .map(|(chat, s)| (chat, s.target_id, s.secret, s.epoch))
+                                    .collect();
+                                let _ = commands.send(Command::WasaSecretsLoaded { secrets: list });
+                            }
+                            found
+                        }
+                        Err(error) => {
+                            log::warn!("could not fetch WASA root secret before Hatch send: {error}");
+                            None
+                        }
+                    }
+                }
+            };
+            if let (Some(lid), Some(root)) = (me_lid.as_deref(), root.as_ref()) {
+                stanza_type_override = Some(hatch::stanza_type_for(&message));
+                message = hatch::wrap_hatch_outbound(
+                    &message,
+                    &id,
+                    lid,
+                    bot_replies::HATCH_BOT_FBID_JID,
+                    root,
+                )?;
+            } else {
+                log::warn!("sending to Hatch bot without WASA root secret or LID");
+            }
+        }
+        if wire_jid.is_group() {
             // Uses whatsapp-rust's send cache; only a miss queries the server,
             // exactly as encryption would. No separate burst of metadata queries.
             let group = client
                 .groups()
-                .routing_info(&jid)
+                .routing_info(&wire_jid)
                 .await
                 .map_err(|error| error.to_string())?;
             let lids = group
@@ -12386,8 +13154,19 @@ async fn send_outgoing(
         if let Some(expiration) = ephemeral_expiration {
             options = options.with_ephemeral_expiration(expiration);
         }
+        if let Some(stanza_type) = stanza_type_override {
+            options = options.with_stanza_type_override(stanza_type);
+        }
+        if !bot_nodes.is_empty() {
+            options = options.with_extra_stanza_nodes(bot_nodes);
+        }
+        if extra.force_refresh {
+            options = options
+                .with_group_metadata_freshness(whatsapp_rust::Freshness::Refresh)
+                .with_device_freshness(whatsapp_rust::Freshness::Refresh);
+        }
         client
-            .send(whatsapp_rust::SendRequest::new(&jid, message).with_options(options))
+            .send(whatsapp_rust::SendRequest::new(&wire_jid, message).with_options(options))
             .await
             .map_err(|error| error.to_string())?;
         Ok(())
@@ -13002,17 +13781,36 @@ fn live_location_newer(share: &Message, incoming: &Content) -> bool {
     }
 }
 
-/// A Lottie sticker's media lives in FutureProofMessage -> Message -> StickerMessage.
+/// Lottie and sound stickers wrap their `StickerMessage` inside a
+/// `FutureProofMessage` (`lottieStickerMessage` / `audioStickerMessage`).
 /// Use the same extraction for both classification and downloads.
 fn sticker_of(base: &wa::Message) -> Option<&wa::message::StickerMessage> {
-    base.sticker_message.as_option().or_else(|| {
-        base.lottie_sticker_message
-            .as_option()?
-            .message
-            .as_option()?
-            .sticker_message
-            .as_option()
-    })
+    base.sticker_message
+        .as_option()
+        .or_else(|| {
+            base.lottie_sticker_message
+                .as_option()?
+                .message
+                .as_option()?
+                .sticker_message
+                .as_option()
+        })
+        .or_else(|| {
+            base.audio_sticker_message
+                .as_option()?
+                .message
+                .as_option()?
+                .sticker_message
+                .as_option()
+        })
+}
+
+/// Extracts the embedded `AudioMessage` carried by a WhatsApp sound sticker.
+fn sticker_audio_of(sticker: &wa::message::StickerMessage) -> Option<&wa::message::AudioMessage> {
+    match sticker.audio.as_ref()? {
+        wa::message::sticker_message::Audio::AudioMessage(audio) => Some(audio.as_ref()),
+        _ => None,
+    }
 }
 
 /// Converts a protocol message to visible content, or `None` for internal
@@ -13140,9 +13938,19 @@ fn classify_base(base: &wa::Message) -> Option<Content> {
         if lottie {
             attachment.mime = "application/was".to_owned();
         }
+        let audio = sticker_audio_of(sticker).map(|audio| crate::model::StickerAudio {
+            mime: audio
+                .mimetype
+                .clone()
+                .unwrap_or_else(|| "audio/ogg; codecs=opus".to_owned()),
+            seconds: audio.seconds,
+            path: None,
+            state: crate::model::MediaState::Idle,
+        });
         return Some(Content::Sticker {
             media: attachment,
             animated: lottie || sticker.is_animated.unwrap_or(false),
+            audio,
         });
     }
     if let Some(location) = base.location_message.as_option() {
@@ -13908,8 +14716,12 @@ async fn prepare_document(
     })
 }
 
-/// Uploads a WebP sticker and builds its message without a library builder.
-async fn prepare_sticker(client: &Client, bytes: Vec<u8>) -> Result<Prepared, String> {
+/// Uploads a WebP sticker (and optional embedded sound track) and builds its message.
+async fn prepare_sticker(
+    client: &Client,
+    bytes: Vec<u8>,
+    sound: Option<(Vec<u8>, String, Option<u32>, PathBuf)>,
+) -> Result<Prepared, String> {
     let (animated, width, height) = tokio::task::spawn_blocking({
         let bytes = bytes.clone();
         move || {
@@ -13926,25 +14738,48 @@ async fn prepare_sticker(client: &Client, bytes: Vec<u8>) -> Result<Prepared, St
         .upload(bytes.clone(), MediaType::Sticker, UploadOptions::default())
         .await
         .map_err(|error| error.to_string())?;
-    let message = {
-        let mut proto = wa::Message::default();
-        proto.sticker_message = MessageField::some({
-            let mut proto = wa::message::StickerMessage::default();
-            proto.url = Some(upload.url);
-            proto.direct_path = Some(upload.direct_path);
-            proto.media_key = Some(upload.media_key.to_vec());
-            proto.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
-            proto.file_sha256 = Some(upload.file_sha256.to_vec());
-            proto.file_length = Some(upload.file_length);
-            proto.mimetype = Some("image/webp".to_owned());
-            proto.media_key_timestamp = Some(upload.media_key_timestamp);
-            proto.is_animated = Some(animated);
-            proto.width = Some(width);
-            proto.height = Some(height);
-            proto
+    let mut sticker_proto = wa::message::StickerMessage::default();
+    sticker_proto.url = Some(upload.url);
+    sticker_proto.direct_path = Some(upload.direct_path);
+    sticker_proto.media_key = Some(upload.media_key.to_vec());
+    sticker_proto.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
+    sticker_proto.file_sha256 = Some(upload.file_sha256.to_vec());
+    sticker_proto.file_length = Some(upload.file_length);
+    sticker_proto.mimetype = Some("image/webp".to_owned());
+    sticker_proto.media_key_timestamp = Some(upload.media_key_timestamp);
+    sticker_proto.is_animated = Some(animated);
+    sticker_proto.width = Some(width);
+    sticker_proto.height = Some(height);
+
+    let mut content_audio = None;
+    if let Some((audio_bytes, audio_mime, audio_seconds, sound_path)) = sound {
+        let audio_upload = client
+            .upload(audio_bytes, MediaType::Audio, UploadOptions::default())
+            .await
+            .map_err(|error| error.to_string())?;
+        let mut audio_proto = wa::message::AudioMessage::default();
+        audio_proto.url = Some(audio_upload.url);
+        audio_proto.direct_path = Some(audio_upload.direct_path);
+        audio_proto.media_key = Some(audio_upload.media_key.to_vec());
+        audio_proto.file_enc_sha256 = Some(audio_upload.file_enc_sha256.to_vec());
+        audio_proto.file_sha256 = Some(audio_upload.file_sha256.to_vec());
+        audio_proto.file_length = Some(audio_upload.file_length);
+        audio_proto.mimetype = Some(audio_mime.clone());
+        audio_proto.media_key_timestamp = Some(audio_upload.media_key_timestamp);
+        sticker_proto.emojis = Some("🔊".to_owned());
+        sticker_proto.audio = Some(wa::message::sticker_message::Audio::AudioMessage(Box::new(
+            audio_proto,
+        )));
+        content_audio = Some(crate::model::StickerAudio {
+            mime: audio_mime,
+            seconds: audio_seconds,
+            path: Some(sound_path),
+            state: crate::model::MediaState::Idle,
         });
-        proto
-    };
+    }
+
+    let mut message = wa::Message::default();
+    message.sticker_message = MessageField::some(sticker_proto);
     Ok(Prepared {
         message,
         content: Content::Sticker {
@@ -13955,6 +14790,7 @@ async fn prepare_sticker(client: &Client, bytes: Vec<u8>) -> Result<Prepared, St
                 Some(height),
             ),
             animated,
+            audio: content_audio,
         },
         thumbnail: None,
         bytes,
@@ -14372,7 +15208,7 @@ pub(super) async fn file_outbound(
 }
 
 /// Decodes a history chunk off the worker thread.
-fn parse_history(compressed: &[u8]) -> Result<ParsedHistory, String> {
+fn parse_history(compressed: &[u8]) -> Result<(ParsedHistory, Vec<wa::WebMessageInfo>), String> {
     let mut stream = HistorySyncStream::new(compressed, MAX_DECOMPRESSED);
     let mut chats = Vec::new();
     loop {
@@ -14394,12 +15230,16 @@ fn parse_history(compressed: &[u8]) -> Result<ParsedHistory, String> {
         .iter()
         .filter_map(|entry| Some((entry.lid_jid.clone()?, entry.pn_jid.clone()?)))
         .collect();
-    Ok(ParsedHistory {
-        chats,
-        push_names,
-        lids,
-        stickers: remainder.recent_stickers,
-    })
+    let history_statuses = remainder.status_v3_messages;
+    Ok((
+        ParsedHistory {
+            chats,
+            push_names,
+            lids,
+            stickers: remainder.recent_stickers,
+        },
+        history_statuses,
+    ))
 }
 
 /// Gives a history row opened from an encrypted edit the edited body, as a
@@ -14548,7 +15388,8 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
         let (id, message) = snapshot.map_or((id, original), |(target, edited)| {
             (target.to_owned(), edited)
         });
-        let edited = snapshot.is_some() || original.edited_message.is_set();
+        let is_bot_rich = message.get_base_message().rich_response_message.is_set();
+        let edited = !is_bot_rich && (snapshot.is_some() || original.edited_message.is_set());
         diagnostics.edit_snapshots += usize::from(snapshot.is_some());
         let base = message.get_base_message();
         if let Some(protocol) = base.protocol_message.as_option() {
@@ -20551,6 +21392,11 @@ mod receipt_tests {
             older_ids_match: false,
             interactive_sending: HashMap::new(),
             awaiting_ack: HashMap::new(),
+            ai_bots: HashMap::new(),
+            ai_bots_loading: false,
+            wasa_secrets: HashMap::new(),
+            hatch_identity: None,
+            hatch_bootstrapped: false,
             send_turns: HashMap::new(),
             receipts_watch: None,
             receipts_pruned: Instant::now(),
@@ -27294,6 +28140,7 @@ mod saved_download_tests {
         message.content = Content::Sticker {
             media: message.content.media().unwrap().clone(),
             animated: false,
+            audio: None,
         };
         worker.archive.insert_message(&message, None).unwrap();
         let key = (message.chat.clone(), message.id.clone());
@@ -27866,7 +28713,11 @@ mod lottie_sticker_tests {
         let content = classify(&message).expect("recognized Lottie");
         assert!(matches!(
             content,
-            Content::Sticker { media, animated: true } if media.mime == "application/was"
+            Content::Sticker {
+                media,
+                animated: true,
+                audio: None,
+            } if media.mime == "application/was"
         ));
         assert!(sticker_of(message.get_base_message()).is_some());
     }
@@ -27879,7 +28730,43 @@ mod lottie_sticker_tests {
         message.sticker_message = MessageField::some(sticker);
         assert!(matches!(
             classify(&message),
-            Some(Content::Sticker { media, animated: false }) if media.mime == "image/webp"
+            Some(Content::Sticker {
+                media,
+                animated: false,
+                audio: None,
+            }) if media.mime == "image/webp"
         ));
+    }
+
+    #[test]
+    fn recognizes_audio_sticker_message_and_extracts_embedded_audio() {
+        let mut audio = wa::message::AudioMessage::default();
+        audio.mimetype = Some("audio/ogg; codecs=opus".to_owned());
+        audio.seconds = Some(4);
+        let mut sticker = wa::message::StickerMessage::default();
+        sticker.mimetype = Some("image/webp".to_owned());
+        sticker.is_animated = Some(true);
+        sticker.audio = Some(wa::message::sticker_message::Audio::AudioMessage(Box::new(
+            audio,
+        )));
+        let mut nested = wa::Message::default();
+        nested.sticker_message = MessageField::some(sticker);
+        let mut wrapper = wa::message::FutureProofMessage::default();
+        wrapper.message = MessageField::some(nested);
+        let mut message = wa::Message::default();
+        message.audio_sticker_message = MessageField::some(wrapper);
+        let content = classify(&message).expect("recognized sound sticker");
+        assert!(matches!(
+            content,
+            Content::Sticker {
+                media,
+                animated: true,
+                audio: Some(sound),
+            } if media.mime == "image/webp"
+                && sound.mime == "audio/ogg; codecs=opus"
+                && sound.seconds == Some(4)
+        ));
+        let extracted = sticker_of(message.get_base_message()).expect("sticker_of unwraps");
+        assert!(sticker_audio_of(extracted).is_some());
     }
 }

@@ -435,11 +435,11 @@ pub fn badge(ui: &Ui, palette: &Palette, at: egui::Pos2, count: u32, muted: bool
     };
     let galley = ui
         .painter()
-        .layout_no_wrap(label, theme::semibold(11.0), palette.on_accent);
-    let width = (galley.size().x + 12.0).max(20.0);
-    let rect = Rect::from_center_size(at, vec2(width, 20.0));
+        .layout_no_wrap(label, theme::bold(12.0), palette.on_accent);
+    let width = (galley.size().x + 13.0).max(22.0);
+    let rect = Rect::from_center_size(at, vec2(width, 22.0));
     let fill = if muted { palette.dim } else { palette.accent };
-    ui.painter().rect_filled(rect, 10.0, fill);
+    ui.painter().rect_filled(rect, 11.0, fill);
     ui.painter().galley(
         rect.center() - galley.size() / 2.0,
         galley,
@@ -510,14 +510,14 @@ pub fn menu_width(ui: &Ui, labels: &[&str], icons: bool) -> f32 {
         .iter()
         .map(|label| {
             ui.painter()
-                .layout_no_wrap(label.to_string(), theme::regular(13.5), Color32::WHITE)
+                .layout_no_wrap(label.to_string(), theme::regular(14.0), Color32::WHITE)
                 .size()
                 .x
         })
         .fold(0.0, f32::max);
     // Text padding, then `menu_frame`'s margin and its 1-point stroke on each
     // side: without the stroke the widest label lost its last letters.
-    widest + if icons { 26.0 } else { 0.0 } + 20.0 + MENU_FRAME_EXTRA
+    widest + if icons { 30.0 } else { 0.0 } + 24.0 + MENU_FRAME_EXTRA
 }
 
 /// What `menu_frame` adds to a menu's width: its 6-point margin and its
@@ -551,7 +551,7 @@ pub fn submenu<R>(
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<egui::InnerResponse<R>> {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
     theme::reveal_focus(&response);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
@@ -562,13 +562,23 @@ pub fn submenu<R>(
         egui::containers::menu::SubMenu::id_from_widget_id(response.id),
     );
     if ui.is_rect_visible(rect) {
-        if response.hovered() || open {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
+        let hover_t = crate::motion::hover(
+            ui.ctx(),
+            response.id.with("hover"),
+            response.hovered() || open,
+        );
+        if hover_t > 0.001 {
+            let fill = if palette.dark {
+                palette.tint(0.11 * hover_t)
+            } else {
+                palette.tint(0.07 * hover_t)
+            };
+            ui.painter().rect_filled(rect, CornerRadius::same(10), fill);
         }
         let icon_rect =
-            Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(16.0));
-        icon.image(palette.secondary, 16.0).paint_at(ui, icon_rect);
+            Rect::from_center_size(pos2(rect.left() + 21.0, rect.center().y), Vec2::splat(18.0));
+        icon.image(palette.text.gamma_multiply(0.84), 18.0)
+            .paint_at(ui, icon_rect);
         let chevron = Rect::from_center_size(
             pos2(rect.right() - 16.0, rect.center().y),
             Vec2::splat(14.0),
@@ -576,10 +586,10 @@ pub fn submenu<R>(
         Icon::ChevronRight
             .image(palette.secondary, 14.0)
             .paint_at(ui, chevron);
-        let x = rect.left() + 36.0;
+        let x = rect.left() + 42.0;
         let mut job = egui::text::LayoutJob::simple_singleline(
             label.to_string(),
-            theme::regular(13.5),
+            theme::regular(14.0),
             palette.text,
         );
         job.wrap = egui::text::TextWrapping {
@@ -604,6 +614,24 @@ pub fn submenu<R>(
 
 pub fn menu_item(ui: &mut Ui, palette: &Palette, icon: Option<Icon>, label: &str) -> bool {
     menu_item_enabled(ui, palette, icon, label, true)
+}
+
+/// Destructive menu row tinted in `palette.danger` (red icon and label),
+/// matching macOS WhatsApp's Delete chat / Block / Leave group rows.
+pub fn menu_item_danger(ui: &mut Ui, palette: &Palette, icon: Option<Icon>, label: &str) -> bool {
+    menu_item_danger_enabled(ui, palette, icon, label, true)
+}
+
+/// Destructive menu row that greys out when disabled.
+pub fn menu_item_danger_enabled(
+    ui: &mut Ui,
+    palette: &Palette,
+    icon: Option<Icon>,
+    label: &str,
+    enabled: bool,
+) -> bool {
+    let response = menu_item_styled(ui, palette, icon, label, label, enabled, enabled, true);
+    enabled && response.clicked()
 }
 
 pub fn menu_item_enabled(
@@ -655,11 +683,24 @@ pub fn menu_item_focusable(
     enabled: bool,
     focusable: bool,
 ) -> egui::Response {
+    menu_item_styled(ui, palette, icon, label, accessible, enabled, focusable, false)
+}
+
+fn menu_item_styled(
+    ui: &mut Ui,
+    palette: &Palette,
+    icon: Option<Icon>,
+    label: &str,
+    accessible: &str,
+    enabled: bool,
+    focusable: bool,
+    danger: bool,
+) -> egui::Response {
     let width = ui.available_width();
     // A disabled row still takes the click, so it does not reach a widget
     // under the menu; `Sense::CLICK` is not focusable, so Tab skips it.
     let (rect, response) = ui.allocate_exact_size(
-        vec2(width, 28.0),
+        vec2(width, 36.0),
         if focusable {
             Sense::click()
         } else {
@@ -678,33 +719,50 @@ pub fn menu_item_focusable(
         note_menu_row(ui, response.id, label);
     }
     if ui.is_rect_visible(rect) {
-        if response.hovered() && enabled {
+        let hover_t = crate::motion::hover(
+            ui.ctx(),
+            response.id.with("hover"),
+            enabled && (response.hovered() || response.has_focus()),
+        );
+        if hover_t > 0.001 {
+            let hover_fill = if danger {
+                palette.danger.gamma_multiply(0.14 * hover_t)
+            } else if palette.dark {
+                palette.tint(0.11 * hover_t)
+            } else {
+                palette.tint(0.07 * hover_t)
+            };
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
+                .rect_filled(rect, CornerRadius::same(10), hover_fill);
         }
-        let color = if enabled { palette.text } else { palette.dim };
-        let mut x = rect.left() + 10.0;
+        let color = if !enabled {
+            palette.dim
+        } else if danger {
+            palette.danger
+        } else {
+            palette.text
+        };
+        let icon_tint = if !enabled {
+            palette.dim
+        } else if danger {
+            palette.danger
+        } else {
+            palette.text.gamma_multiply(0.84)
+        };
+        let mut x = rect.left() + 12.0;
         if let Some(icon) = icon {
             let icon_rect =
-                Rect::from_center_size(pos2(x + 8.0, rect.center().y), Vec2::splat(16.0));
-            icon.image(
-                if enabled {
-                    palette.secondary
-                } else {
-                    palette.dim
-                },
-                16.0,
-            )
-            .paint_at(ui, icon_rect);
-            x += 26.0;
+                Rect::from_center_size(pos2(x + 9.0, rect.center().y), Vec2::splat(18.0));
+            icon.image(icon_tint, 18.0).paint_at(ui, icon_rect);
+            x += 30.0;
         }
         let mut job = egui::text::LayoutJob::simple_singleline(
             label.to_string(),
-            theme::regular(13.5),
+            theme::regular(14.0),
             color,
         );
         job.wrap = egui::text::TextWrapping {
-            max_width: (rect.right() - 10.0 - x).max(0.0),
+            max_width: (rect.right() - 12.0 - x).max(0.0),
             max_rows: 1,
             break_anywhere: true,
             overflow_character: Some('\u{2026}'),
@@ -909,11 +967,11 @@ fn next_with_letter(letters: &[Option<char>], from: Option<usize>, typed: char) 
 }
 
 pub fn menu_separator(ui: &mut Ui, palette: &Palette) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 11.0), Sense::hover());
     ui.painter().hline(
-        rect.x_range().shrink(6.0),
+        rect.x_range().shrink(10.0),
         rect.center().y,
-        Stroke::new(1.0, palette.outline),
+        Stroke::new(1.0, palette.tint(if palette.dark { 0.12 } else { 0.10 })),
     );
 }
 
@@ -979,25 +1037,32 @@ pub fn with_glass_popup<R>(
         ui.layer_id().id.with("glass-popup-entrance"),
         true,
         0.18,
-    );
-    ui.multiply_opacity(t.clamp(0.0, 1.0));
+    )
+    .clamp(0.0, 1.0);
+    ui.multiply_opacity(t);
     let bg = ui.painter().add(egui::Shape::Noop);
     let out = add(ui);
     let rect = ui.min_rect().expand(margin);
     if rect.is_positive() {
         ui.painter().set(
             bg,
-            super::glass::surface(palette, rect, radius, palette.glass_popup()),
+            super::glass::surface_faded(palette, rect, radius, palette.glass_popup(), t),
         );
     }
     out
 }
 
-/// Clean, plain Apple-style menu item for frosted-glass popups with crisp
-/// monochrome iconography and smooth hover highlight.
-pub fn attach_menu_item(ui: &mut Ui, palette: &Palette, icon: Icon, label: &str) -> bool {
+/// Apple iOS/macOS WhatsApp attach menu row: vibrant colored circular icon
+/// badge (`30px`) with crisp white Phosphor icon and clean `15px` label.
+pub fn attach_badge_item(
+    ui: &mut Ui,
+    palette: &Palette,
+    icon: Icon,
+    badge_color: Color32,
+    label: &str,
+) -> bool {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 44.0), Sense::click());
     theme::reveal_focus(&response);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
@@ -1011,29 +1076,35 @@ pub fn attach_menu_item(ui: &mut Ui, palette: &Palette, icon: Icon, label: &str)
         );
         if hover_t > 0.001 {
             let press = if response.is_pointer_button_down_on() {
-                1.35
+                1.3
             } else {
                 1.0
             };
             let alpha =
-                ((if palette.dark { 0.11 } else { 0.07 }) * hover_t * press).clamp(0.0, 0.25);
+                ((if palette.dark { 0.12 } else { 0.08 }) * hover_t * press).clamp(0.0, 0.25);
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(9), palette.tint(alpha));
+                .rect_filled(rect, CornerRadius::same(11), palette.tint(alpha));
         }
-        let icon_rect =
-            Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(20.0));
-        let icon_scale = 1.0 + 0.05 * hover_t;
-        let icon_color = theme::blend(palette.secondary, palette.text, hover_t);
-        theme::paint_icon(ui, icon, icon_rect, 17.0 * icon_scale, icon_color);
+        let circle_center = pos2(rect.left() + 23.0, rect.center().y);
+        let scale = if response.is_pointer_button_down_on() {
+            0.94
+        } else {
+            1.0 + 0.04 * hover_t
+        };
+        let circle_r = 15.0 * scale;
+        ui.painter()
+            .circle_filled(circle_center, circle_r, badge_color);
+        let icon_rect = Rect::from_center_size(circle_center, Vec2::splat(16.5 * scale));
+        theme::paint_icon(ui, icon, icon_rect, 16.5 * scale, Color32::WHITE);
 
-        let x = icon_rect.right() + 10.0;
+        let x = rect.left() + 50.0;
         let mut job = egui::text::LayoutJob::simple_singleline(
             label.to_string(),
-            theme::regular(13.5),
+            theme::regular(15.0),
             palette.text,
         );
         job.wrap = egui::text::TextWrapping {
-            max_width: (rect.right() - 10.0 - x).max(0.0),
+            max_width: (rect.right() - 12.0 - x).max(0.0),
             max_rows: 1,
             break_anywhere: true,
             overflow_character: Some('\u{2026}'),
@@ -1044,9 +1115,6 @@ pub fn attach_menu_item(ui: &mut Ui, palette: &Palette, icon: Icon, label: &str)
             galley,
             palette.text,
         );
-    }
-    if response.clicked() {
-        ui.close();
     }
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1111,29 +1179,48 @@ pub fn search_field(
     hint: &str,
     width: f32,
 ) -> egui::Response {
-    let height = 34.0;
+    let height = 38.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let has_focus = ui.memory(|memory| memory.has_focus(id));
     let focus_t = crate::motion::hover(ui.ctx(), id.with("search-focus"), has_focus);
-    // Translucent glass-tinted pill with smooth focus elevation.
-    let fill = if palette.vibrant() {
-        palette.tint(theme::TINT_FIELD + theme::TINT_HOVER * focus_t)
+    // Apple macOS Liquid Glass search pill with subtle focus sheen (no green border).
+    if palette.vibrant() {
+        let fill = palette.tint(theme::TINT_FIELD + theme::TINT_HOVER * focus_t);
+        ui.painter().rect_filled(rect, height / 2.0, fill);
+        ui.painter().rect_stroke(
+            rect,
+            height / 2.0,
+            palette.glass_border(),
+            egui::StrokeKind::Inside,
+        );
     } else {
-        theme::blend(palette.surface, palette.surface_hover, focus_t * 0.65)
-    };
-    ui.painter().rect_filled(rect, height / 2.0, fill);
-    ui.painter().rect_stroke(
-        rect,
-        height / 2.0,
-        palette.glass_border(),
-        egui::StrokeKind::Inside,
-    );
+        let fill = theme::blend(
+            palette.glass_control(),
+            palette.glass_control_hover(),
+            focus_t * 0.55,
+        );
+        ui.painter()
+            .add(super::glass::surface(palette, rect, height / 2.0, fill));
+        if focus_t > 0.01 {
+            let focus_rim = if palette.dark {
+                Color32::from_white_alpha((32.0 * focus_t).round() as u8)
+            } else {
+                Color32::from_black_alpha((20.0 * focus_t).round() as u8)
+            };
+            ui.painter().rect_stroke(
+                rect,
+                height / 2.0,
+                Stroke::new(1.0, focus_rim),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
     let icon_rect =
-        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(16.0));
+        Rect::from_center_size(pos2(rect.left() + 19.0, rect.center().y), Vec2::splat(17.0));
     Icon::Search
-        .image(palette.secondary, 16.0)
+        .image(palette.secondary, 17.0)
         .paint_at(ui, icon_rect);
-    let format = egui::TextFormat::simple(theme::regular(14.0), palette.text);
+    let format = egui::TextFormat::simple(theme::regular(15.0), palette.text);
     // A capital, from its top to the baseline, centres on the icons, which
     // is where a word reads as centred. Centring the line box left the
     // platform font's text a point or two below the magnifier, since its box
@@ -1452,7 +1539,7 @@ pub fn row_highlight(ui: &Ui, palette: &Palette, rect: Rect, color: Color32) {
 /// The card `row_highlight` paints, over `card` itself: the rail's lit and
 /// hovered plates look as the selected and hovered chat rows do.
 pub fn highlight_card(ui: &Ui, palette: &Palette, card: Rect, color: Color32) {
-    let radius = CornerRadius::same(theme::RADIUS + 2);
+    let radius = CornerRadius::same(13);
     if palette.vibrant() {
         let strength = if color == palette.surface_active {
             theme::TINT_SELECTED
@@ -1580,24 +1667,76 @@ fn vertical_fade(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
 }
 
 /// A horizontal row of chips that scrolls when it overflows. It draws no
-/// scroll bar, which has no room of its own and would lie over the chips: the
-/// clipped chip and the edge's fade say there is more. A plain mouse wheel
-/// scrolls the row, since most mice have no sideways wheel.
+/// scroll bar, which has no room of its own and would lie over the chips: soft
+/// edge-fade gradients on the left and right dissolve overflowing chips cleanly
+/// instead of hard-clipping them. A plain mouse wheel scrolls the row.
 pub fn chip_scroll_row<R>(
     ui: &mut Ui,
     id_salt: &str,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::scroll_area::ScrollAreaOutput<R> {
-    ui.scope(|ui| {
-        ui.style_mut().always_scroll_the_only_direction = true;
-        egui::ScrollArea::horizontal()
-            .id_salt(id_salt)
-            .animated(false)
-            .auto_shrink([false, true])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .show(ui, add_contents)
-    })
-    .inner
+    let output = ui
+        .scope(|ui| {
+            ui.style_mut().always_scroll_the_only_direction = true;
+            egui::ScrollArea::horizontal()
+                .id_salt(id_salt)
+                .animated(false)
+                .auto_shrink([false, true])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, add_contents)
+        })
+        .inner;
+
+    let raw_viewport = output.inner_rect;
+    // Clamp strictly to the chip row's own height so the horizontal edge fade
+    // never bleeds downward over the chat rows below the filter strip.
+    let row_bottom = (raw_viewport.top() + output.content_size.y).min(raw_viewport.bottom());
+    let viewport = Rect::from_min_max(
+        raw_viewport.left_top(),
+        pos2(raw_viewport.right(), row_bottom),
+    );
+    let offset_x = output.state.offset.x;
+    let content_w = output.content_size.x;
+    let bg = ui.visuals().panel_fill;
+    let fade_w = 34.0_f32.min(viewport.width() * 0.25);
+
+    if fade_w > 1.0 && viewport.is_positive() {
+        let painter = ui.painter().with_clip_rect(viewport);
+        if offset_x > 1.0 {
+            let strength = (offset_x / 18.0).clamp(0.0, 1.0);
+            let edge_col = bg.gamma_multiply(strength);
+            let left_rect = Rect::from_min_max(
+                viewport.left_top(),
+                pos2(viewport.left() + fade_w, viewport.bottom()),
+            );
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(left_rect.left_top(), edge_col);
+            mesh.colored_vertex(left_rect.right_top(), Color32::TRANSPARENT);
+            mesh.colored_vertex(left_rect.right_bottom(), Color32::TRANSPARENT);
+            mesh.colored_vertex(left_rect.left_bottom(), edge_col);
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            painter.add(egui::Shape::mesh(mesh));
+        }
+        let remaining = content_w - (viewport.width() + offset_x);
+        if remaining > 1.0 {
+            let strength = (remaining / 18.0).clamp(0.0, 1.0);
+            let edge_col = bg.gamma_multiply(strength);
+            let right_rect = Rect::from_min_max(
+                pos2(viewport.right() - fade_w, viewport.top()),
+                viewport.right_bottom(),
+            );
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(right_rect.left_top(), Color32::TRANSPARENT);
+            mesh.colored_vertex(right_rect.right_top(), edge_col);
+            mesh.colored_vertex(right_rect.right_bottom(), edge_col);
+            mesh.colored_vertex(right_rect.left_bottom(), Color32::TRANSPARENT);
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            painter.add(egui::Shape::mesh(mesh));
+        }
+    }
+    output
 }
 
 /// How far the shadow of a bar or panel reaches over the content beside it.
@@ -1733,6 +1872,53 @@ pub fn bubble_shape(
         },
         feather,
     ))
+}
+
+/// Draws a full-bleed captionless image bubble whose corners and tail follow
+/// the adjacent image colors `[top_left, top_right, bottom_left, bottom_right]`
+/// instead of the theme's bubble fill.
+///
+/// When `header_cap` is `Some((split_y, header_fill))`, the top strip above
+/// `split_y` (a group sender name or quoted reply, plus the rounded top corners
+/// of the image beneath it) is filled solidly in `header_fill` using the
+/// balloon's exact top-corner geometry, while the lower edge and tail take the
+/// matching bottom image corner colors.
+#[allow(clippy::too_many_arguments)]
+pub fn media_bubble_shape(
+    rect: Rect,
+    header_cap: Option<(f32, Color32)>,
+    corner_fills: [Color32; 4],
+    tail: Option<Side>,
+    pixels_per_point: f32,
+) -> egui::Shape {
+    let [tl, tr, bl, br] = corner_fills;
+    let outline = messages_balloon(rect, tail, MESSAGES_SCALE);
+    let feather = (1.0 / pixels_per_point).max(0.5);
+    let mid_x = rect.center().x;
+    let mid_y = rect.center().y;
+    let body = egui::Shape::mesh(fill_outline(
+        &outline,
+        |point| {
+            let right = point.x > mid_x;
+            if header_cap.is_none() && point.y <= mid_y {
+                if right { tr } else { tl }
+            } else if right {
+                br
+            } else {
+                bl
+            }
+        },
+        feather,
+    ));
+    let Some((split_y, header_fill)) = header_cap else {
+        return body;
+    };
+    let top_outline = messages_balloon_top(rect, split_y, MESSAGES_SCALE);
+    if top_outline.len() < 3 {
+        return body;
+    }
+    let cap = egui::Shape::mesh(fill_outline(&top_outline, |_| header_fill, feather));
+    egui::Shape::Vec(vec![body, cap])
 }
 
 /// The text size Messages lays its balloons out for on the Mac: ChatKit's
@@ -1945,6 +2131,69 @@ pub fn messages_balloon(rect: Rect, tail: Option<Side>, scale: f32) -> Vec<egui:
     points
 }
 
+/// Top cap of [`messages_balloon`] from `rect.top()` down to `split_y`: exact
+/// Apple top-left and top-right corners joined by a flat horizontal edge at
+/// `split_y` so a sender header and the rounded top corners of a photo below it
+/// fill cleanly without bleeding into the lower photo/tail color.
+fn messages_balloon_top(rect: Rect, split_y: f32, scale: f32) -> Vec<egui::Pos2> {
+    use balloon::Step;
+    let multiline = rect.height() > balloon::SINGLE_LINE_MAX * scale;
+    let fit = if multiline {
+        2.0 * balloon::CORNER
+    } else {
+        balloon::PILL_SIZE[1]
+    };
+    let scale = scale
+        .min(rect.height() / fit)
+        .min(rect.width() / fit)
+        .max(0.0);
+    let corner_reach = if multiline {
+        balloon::CORNER * scale
+    } else {
+        balloon::PILL_RADIUS * scale
+    };
+    let (left, top, right, bottom) = (rect.left(), rect.top(), rect.right(), rect.bottom());
+    let cap_y = split_y
+        .max(top + corner_reach + 1.0)
+        .min((bottom - corner_reach - 1.0).max(top + corner_reach + 1.0))
+        .min(bottom);
+    let mut points = Vec::new();
+    let corner = |points: &mut Vec<egui::Pos2>, at: egui::Pos2, first: Vec2, second: Vec2| {
+        let place = |[a, b]: [f32; 2]| at + first * (a * scale) + second * (b * scale);
+        if multiline {
+            let start = place([balloon::CORNER, 0.0]);
+            trace(points, start, &balloon::CONTINUOUS, place);
+        } else {
+            let r = balloon::PILL_RADIUS;
+            let h = r * balloon::ARC_HANDLE;
+            let start = place([r, 0.0]);
+            trace(
+                points,
+                start,
+                &[Step::Cubic([h, 0.0], [0.0, h], [0.0, r])],
+                place,
+            );
+        }
+    };
+    corner(&mut points, pos2(left, top), vec2(0.0, 1.0), vec2(1.0, 0.0));
+    corner(
+        &mut points,
+        pos2(right, top),
+        vec2(-1.0, 0.0),
+        vec2(0.0, 1.0),
+    );
+    points.push(pos2(right, cap_y));
+    points.push(pos2(left, cap_y));
+    points.dedup_by(|b, a| a.distance(*b) < 1e-4);
+    if points
+        .last()
+        .is_some_and(|last| last.distance(points[0]) < 1e-4)
+    {
+        points.pop();
+    }
+    points
+}
+
 /// Appends `steps` from `start`, placed by `place`, as points: each curve
 /// cut into chords about two points long.
 fn trace(
@@ -2120,34 +2369,31 @@ pub fn dotted_chip(
     selected: bool,
 ) -> egui::Response {
     let color = if selected {
-        palette.accent
+        palette.wa_chip_text()
     } else {
         palette.secondary
     };
     let painter = ui.painter();
-    let text = painter.layout_no_wrap(label.to_owned(), theme::medium(12.5), color);
+    let text = painter.layout_no_wrap(label.to_owned(), theme::medium(14.0), color);
     let number =
-        (count > 0).then(|| painter.layout_no_wrap(count.to_string(), theme::regular(11.5), color));
+        (count > 0).then(|| painter.layout_no_wrap(count.to_string(), theme::regular(13.0), color));
     let gap = 5.0;
     let dot_width = if dot.is_some() { 8.0 + gap } else { 0.0 };
     let width =
         dot_width + text.size().x + number.as_ref().map_or(0.0, |number| gap + number.size().x);
-    let (rect, response) = ui.allocate_exact_size(vec2(width + 18.0, 28.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width + 26.0, 34.0), Sense::click());
     theme::reveal_focus(&response);
     theme::focus_outline(ui, response.id, rect, rect.height() / 2.0);
     if ui.is_rect_visible(rect) {
         let radius = rect.height() / 2.0;
         let hover_t = crate::motion::hover(ui.ctx(), response.id.with("hover"), response.hovered());
         if selected {
-            ui.painter().rect_filled(
-                rect,
-                radius,
-                palette.accent.gamma_multiply(0.20 + 0.06 * hover_t),
-            );
+            ui.painter()
+                .rect_filled(rect, radius, palette.wa_chip_fill());
             ui.painter().rect_stroke(
                 rect,
                 radius,
-                Stroke::new(1.0, palette.accent.gamma_multiply(0.50)),
+                Stroke::new(1.15, palette.accent.gamma_multiply(0.45)),
                 egui::StrokeKind::Inside,
             );
         } else {
@@ -2172,10 +2418,10 @@ pub fn dotted_chip(
         }
         if let Some(dot) = dot {
             ui.painter()
-                .circle_filled(pos2(rect.left() + 13.0, rect.center().y), 4.0, dot);
+                .circle_filled(pos2(rect.left() + 14.0, rect.center().y), 4.0, dot);
         }
         let mut pos = pos2(
-            rect.left() + 9.0 + dot_width,
+            rect.left() + 13.0 + dot_width,
             rect.center().y - text.size().y / 2.0,
         );
         let advance = text.size().x + gap;

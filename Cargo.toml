@@ -1,6 +1,6 @@
 [package]
 name = "whatsappbro"
-version = "1.0.4"
+version = "1.0.5"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -35,6 +35,8 @@ hkdf = "0.13"
 hmac = "0.13"
 # Reads .wastickers and WhatsApp Lottie (.was) archives.
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# Decompresses gzip-encoded Hatch/Muse metadata and unified bot responses. Already in the tree.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 tempfile = "3"
 # In-process Lottie rasterizer; no GIF encoder or native rendering dependency.
 rasterlottie = { version = "0.2.4", default-features = false, features = ["images", "text"] }
@@ -176,6 +178,8 @@ fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.17.1" }
 # The icons! table, a loader that survives reduce_texture_memory, and the Lucide
 # icons shared with Spotifast.
 fastframe-icons = { git = "https://github.com/crmne/fastframe", tag = "v0.17.1" }
+# Phosphor SVG icon library (rounded SF-Symbols-like vector icons, MIT, zero deps).
+phosphor-svgs = "0.6.0-pre.3"
 # The platform's interface font (Inter where there is none), and installed
 # fonts for other scripts.
 fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.17.1" }

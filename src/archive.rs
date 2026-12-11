@@ -213,6 +213,20 @@ CREATE TABLE IF NOT EXISTS group_receipts (
     played_at INTEGER,
     PRIMARY KEY (chat, id, recipient)
 );
+CREATE TABLE IF NOT EXISTS statuses (
+    id TEXT PRIMARY KEY,
+    author TEXT NOT NULL,
+    author_name TEXT,
+    from_me INTEGER NOT NULL,
+    timestamp INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    background_argb INTEGER,
+    font INTEGER,
+    thumbnail BLOB,
+    viewed INTEGER NOT NULL DEFAULT 0,
+    raw BLOB
+);
+CREATE INDEX IF NOT EXISTS statuses_author_ts ON statuses(author, timestamp);
 CREATE TRIGGER IF NOT EXISTS delete_group_receipts AFTER DELETE ON messages BEGIN
     DELETE FROM group_receipts WHERE chat = OLD.chat AND id = OLD.id;
 END;
@@ -2030,6 +2044,21 @@ impl Archive {
         rows.collect()
     }
 
+    /// Bot chat rows and unsupported placeholders with their raw protobuf,
+    /// used to re-derive Meta AI / Muse AI rich responses even when earlier
+    /// versions tagged streamed edits as edited.
+    pub fn bot_reply_rows_with_raw(&self) -> Result<Vec<(String, String, Vec<u8>)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT chat, id, raw FROM messages
+             WHERE raw IS NOT NULL
+               AND (chat LIKE '%@bot'
+                 OR chat IN ('13135550002@s.whatsapp.net', '13135550202@s.whatsapp.net')
+                 OR (json_valid(content) AND json_extract(content, '$.kind') = 'unsupported'))",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect()
+    }
+
     /// Video messages with their raw protobuf.
     pub fn videos_with_raw(&self) -> Result<Vec<(String, String, Vec<u8>)>> {
         let mut statement = self.connection.prepare(
@@ -2740,13 +2769,29 @@ impl Archive {
         content: &Content,
         edited: bool,
     ) -> Result<bool> {
+        self.set_content_and_raw(chat, id, content, edited, None)
+    }
+
+    /// Updates a message's content, edit flag, and optionally its raw protobuf
+    /// (used when streaming AI replies replace earlier chunks).
+    pub fn set_content_and_raw(
+        &self,
+        chat: &str,
+        id: &str,
+        content: &Content,
+        edited: bool,
+        raw: Option<&[u8]>,
+    ) -> Result<bool> {
         let changed = self.connection.execute(
-            "UPDATE messages SET content = ?3, edited = ?4 WHERE chat = ?1 AND id = ?2",
+            "UPDATE messages
+             SET content = ?3, edited = ?4, raw = COALESCE(?5, raw)
+             WHERE chat = ?1 AND id = ?2",
             params![
                 chat,
                 id,
                 serde_json::to_string(content).unwrap_or_default(),
-                edited
+                edited,
+                raw,
             ],
         )?;
         if matches!(content, Content::Revoked) {
@@ -2955,10 +3000,149 @@ impl Archive {
         Ok(())
     }
 
+    /// Inserts or updates a WhatsApp Status row while preserving `viewed = 1`.
+    pub fn insert_status(&self, item: &crate::model::StatusItem, raw: Option<&[u8]>) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO statuses (id, author, author_name, from_me, timestamp, content, background_argb, font, thumbnail, viewed, raw)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(id) DO UPDATE SET
+                 author = excluded.author,
+                 author_name = COALESCE(excluded.author_name, statuses.author_name),
+                 content = excluded.content,
+                 background_argb = COALESCE(excluded.background_argb, statuses.background_argb),
+                 font = COALESCE(excluded.font, statuses.font),
+                 thumbnail = COALESCE(excluded.thumbnail, statuses.thumbnail),
+                 viewed = MAX(statuses.viewed, excluded.viewed),
+                 raw = COALESCE(excluded.raw, statuses.raw)",
+            params![
+                item.id,
+                item.author,
+                item.author_name,
+                item.from_me,
+                item.timestamp,
+                serde_json::to_string(&item.content).unwrap_or_default(),
+                item.background_argb.map(i64::from),
+                item.font,
+                item.thumbnail,
+                item.viewed,
+                raw,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Returns all active (non-expired) status updates ordered oldest to newest.
+    pub fn active_statuses(&self, cutoff: i64) -> Result<Vec<crate::model::StatusItem>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT id, author, author_name, from_me, timestamp, content, background_argb, font, thumbnail, viewed
+             FROM statuses
+             WHERE timestamp >= ?1
+             ORDER BY timestamp ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![cutoff], |row| {
+            let content_json: String = row.get(5)?;
+            let content: Content = serde_json::from_str(&content_json).unwrap_or_else(|_| {
+                Content::Unsupported {
+                    what: "status".to_owned(),
+                }
+            });
+            let bg: Option<i64> = row.get(6)?;
+            Ok(crate::model::StatusItem {
+                id: row.get(0)?,
+                author: row.get(1)?,
+                author_name: row.get(2)?,
+                from_me: row.get(3)?,
+                timestamp: row.get(4)?,
+                content,
+                background_argb: bg.and_then(|v| u32::try_from(v).ok()),
+                font: row.get(7)?,
+                thumbnail: row.get(8)?,
+                viewed: row.get(9)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Returns one status by id.
+    pub fn status_by_id(&self, id: &str) -> Result<Option<crate::model::StatusItem>> {
+        self.connection
+            .query_row(
+                "SELECT id, author, author_name, from_me, timestamp, content, background_argb, font, thumbnail, viewed
+                 FROM statuses WHERE id = ?1",
+                params![id],
+                |row| {
+                    let content_json: String = row.get(5)?;
+                    let content: Content = serde_json::from_str(&content_json).unwrap_or_else(|_| {
+                        Content::Unsupported {
+                            what: "status".to_owned(),
+                        }
+                    });
+                    let bg: Option<i64> = row.get(6)?;
+                    Ok(crate::model::StatusItem {
+                        id: row.get(0)?,
+                        author: row.get(1)?,
+                        author_name: row.get(2)?,
+                        from_me: row.get(3)?,
+                        timestamp: row.get(4)?,
+                        content,
+                        background_argb: bg.and_then(|v| u32::try_from(v).ok()),
+                        font: row.get(7)?,
+                        thumbnail: row.get(8)?,
+                        viewed: row.get(9)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    /// Returns the raw protobuf bytes stored for a status.
+    pub fn status_raw(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        self.connection
+            .query_row(
+                "SELECT raw FROM statuses WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
+    }
+
+    /// Marks one status as viewed.
+    pub fn mark_status_viewed(&self, id: &str) -> Result<bool> {
+        let changed = self.connection.execute(
+            "UPDATE statuses SET viewed = 1 WHERE id = ?1 AND viewed = 0",
+            params![id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Updates a status's content JSON (e.g. once its photo/video finishes downloading).
+    pub fn set_status_content(&self, id: &str, content: &Content) -> Result<bool> {
+        let changed = self.connection.execute(
+            "UPDATE statuses SET content = ?2 WHERE id = ?1",
+            params![id, serde_json::to_string(content).unwrap_or_default()],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Removes one status (e.g. after revoke).
+    pub fn delete_status(&self, id: &str) -> Result<bool> {
+        let changed = self
+            .connection
+            .execute("DELETE FROM statuses WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
+    }
+
+    /// Removes statuses older than `cutoff` (24 hours).
+    pub fn prune_expired_statuses(&self, cutoff: i64) -> Result<usize> {
+        self.connection
+            .execute("DELETE FROM statuses WHERE timestamp < ?1", params![cutoff])
+    }
+
     /// Clears all archived data during unlinking.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM statuses; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )
     }
 }
@@ -6236,6 +6420,7 @@ mod sticker_tests {
                     state: MediaState::Idle,
                 },
                 animated: false,
+                audio: None,
             },
             status: Delivery::None,
             delivered_at: None,
@@ -6690,6 +6875,7 @@ mod media_path_tests {
                 Content::Sticker {
                     media: media(),
                     animated: false,
+                    audio: None,
                 },
             ),
             (

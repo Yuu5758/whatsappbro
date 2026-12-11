@@ -1,6 +1,7 @@
 //! Window layout: panels, overlays, keyboard shortcuts.
 
 pub mod accounts;
+pub mod ai;
 mod attachment_preview;
 mod blocking;
 pub mod call;
@@ -10,7 +11,7 @@ pub mod chats;
 pub mod conversation;
 pub mod dialogs;
 pub(crate) mod focus;
-mod glass;
+pub(crate) mod glass;
 pub mod image_editor;
 pub mod image_preview;
 pub mod info;
@@ -28,6 +29,7 @@ pub mod picker;
 pub mod polls;
 pub mod rail;
 pub mod settings;
+pub mod status;
 pub mod update;
 mod voice_bar;
 pub mod widgets;
@@ -67,6 +69,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.reaction_target.is_none()
         && app.recording.is_none()
         && app.image_preview.is_none()
+        && app.status_viewer.is_none()
+        && app.status_composer.is_none()
         && app.picture_edit.is_none()
         && app.sticker_view.is_none()
         && app.emoji_start.is_none()
@@ -118,6 +122,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     update::show(app, ctx);
     picker::show(app, ctx);
     dialogs::show(app, ctx);
+    status::show_overlay(app, ctx);
     image_preview::show(app, ctx);
     image_preview::show_sticker(app, ctx);
     call::show(app, ctx);
@@ -137,6 +142,8 @@ fn list_pane_only(app: &App) -> bool {
     match app.page {
         Page::Chats => app.current_chat().is_none(),
         Page::Calls => app.current_chat().is_none() || !app.call_picked(),
+        Page::Status => true,
+        Page::Ai => app.current_chat().is_none() || !app.ai_bot_picked(),
         Page::Music | Page::Settings | Page::Wallpaper => false,
     }
 }
@@ -160,11 +167,11 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     // too little room for it and the conversation, the list and the rail
     // step aside while the panel is open. The Calls tab's history needs the
     // full list pane: only the chats collapse into the rail's avatars.
-    let show_chat_list =
-        (app.sidebar_mode() == SidebarDisplayMode::Expanded || app.page == Page::Calls)
-            && app.page != Page::Music;
-    let expanded_rail =
-        app.sidebar_mode() == SidebarDisplayMode::Expanded || app.page == Page::Calls;
+    let show_chat_list = (app.sidebar_mode() == SidebarDisplayMode::Expanded
+        || matches!(app.page, Page::Calls | Page::Status | Page::Ai))
+        && app.page != Page::Music;
+    let expanded_rail = app.sidebar_mode() == SidebarDisplayMode::Expanded
+        || matches!(app.page, Page::Calls | Page::Status | Page::Ai);
     let list_width = if show_chat_list {
         rail::WIDE_WIDTH + app.settings.sidebar_width
     } else if expanded_rail {
@@ -218,6 +225,15 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
                 Page::Calls => {
                     banner(app, ui);
                     calls::show(app, ui);
+                }
+                Page::Status => {
+                    banner(app, ui);
+                    status::show(app, ui);
+                }
+                Page::Ai if app.current_chat().is_some() => conversation::show(app, ui),
+                Page::Ai => {
+                    banner(app, ui);
+                    ai::show(app, ui);
                 }
                 Page::Music => app.show_music_page(ui),
                 Page::Wallpaper => settings::wallpaper_show(app, ui),
@@ -342,9 +358,9 @@ pub(crate) fn narrow(ctx: &egui::Context) -> bool {
 }
 
 fn central_background(app: &App) -> egui::Color32 {
-    // The Calls tab shows the open chat beside its history, or its own pane.
-    let conversation =
-        app.page == Page::Chats || (app.page == Page::Calls && app.current_chat().is_some());
+    // The Calls and Muse AI tabs show the open chat beside their list, or their own pane.
+    let conversation = app.page == Page::Chats
+        || (matches!(app.page, Page::Calls | Page::Ai) && app.current_chat().is_some());
     if conversation && app.palette.vibrant() {
         // The conversation paints its own translucent background.
         egui::Color32::TRANSPARENT
@@ -515,7 +531,9 @@ fn focus_ring(app: &App, ctx: &egui::Context) {
     if custom.is_none() && list_nav::is_outline_only(ctx, response.id) {
         return;
     }
-    if !keyboard && !ctx.text_edit_focused() {
+    // Keep keyboard Tab navigation visible on buttons/controls, but never draw
+    // a green focus ring around text input fields (composer, search bars).
+    if !keyboard || ctx.text_edit_focused() {
         return;
     }
     let rect = custom.map_or(response.rect, |outline| outline.rect);
@@ -929,7 +947,8 @@ pub fn macos_title_strip(app: &App, ctx: &egui::Context) -> bool {
     {
         return false;
     }
-    let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded || app.page == Page::Calls;
+    let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded
+        || matches!(app.page, Page::Calls | Page::Status | Page::Ai);
     // The info panel can push the rail aside, as `main_view` decides.
     let crowded = app.info_visible()
         && ctx.content_rect().width() - chats::compact_width(ctx)

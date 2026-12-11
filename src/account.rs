@@ -152,6 +152,55 @@ pub struct Account {
     pub calls_search: String,
     /// What the new-call list's search field holds.
     pub new_call_search: String,
+    /// Muse AI and Meta AI bots loaded from WhatsApp for this account.
+    pub ai_bots: Vec<crate::model::AiBot>,
+    pub ai_bots_loading: bool,
+    pub ai_bots_loaded: bool,
+    pub ai_bots_error: Option<String>,
+    pub ai_search: String,
+    /// The AI bot last picked on the AI page (used on narrow windows).
+    pub picked_ai_bot: Option<ChatId>,
+    /// Active 24-hour WhatsApp Status updates for this account.
+    pub statuses: Vec<crate::model::StatusItem>,
+    /// Synced status audience privacy summary.
+    pub status_privacy: crate::model::StatusPrivacySummary,
+    /// Whether a new status post is currently uploading/sending.
+    pub status_posting: bool,
+    /// Active status viewer state on the Status page.
+    pub status_viewer: Option<StatusViewerState>,
+    /// Active status composer state on the Status page.
+    pub status_composer: Option<StatusComposerState>,
+}
+
+/// Live viewer state for one author's 24-hour status reel.
+#[derive(Clone, Debug)]
+pub struct StatusViewerState {
+    pub author: ChatId,
+    pub index: usize,
+    pub started_at: f64,
+    pub elapsed_before_pause: f64,
+    pub paused: bool,
+    pub reply_text: String,
+    pub reply_sent_flash: Option<f64>,
+    pub video_started_id: Option<String>,
+    pub video_had_session: bool,
+    pub show_reactions: bool,
+    pub menu_open: bool,
+    pub liked: bool,
+}
+
+/// Active status creation state (Text canvas or Photo/Video preview).
+#[derive(Clone, Debug)]
+pub enum StatusComposerState {
+    Text {
+        text: String,
+        color_idx: usize,
+        font_idx: usize,
+    },
+    Media {
+        path: std::path::PathBuf,
+        caption: String,
+    },
 }
 
 impl Account {
@@ -263,6 +312,17 @@ impl Account {
             new_call: false,
             calls_search: String::new(),
             new_call_search: String::new(),
+            ai_bots: Vec::new(),
+            ai_bots_loading: false,
+            ai_bots_loaded: false,
+            ai_bots_error: None,
+            ai_search: String::new(),
+            picked_ai_bot: None,
+            statuses: Vec::new(),
+            status_privacy: crate::model::StatusPrivacySummary::default(),
+            status_posting: false,
+            status_viewer: None,
+            status_composer: None,
         }
     }
 

@@ -128,7 +128,7 @@ impl Palette {
             shadow: Color32::from_black_alpha(155),
             chat: Color32::from_rgb(0x0b, 0x0c, 0x0d),
             bubble_in: Color32::from_rgb(0x24, 0x26, 0x26),
-            bubble_out: Color32::from_rgb(0x14, 0x4d, 0x37),
+            bubble_out: Color32::from_rgb(0x10, 0x58, 0x42),
             link: Color32::from_rgb(0x53, 0xbd, 0xeb),
             read: Color32::from_rgb(0x53, 0xbd, 0xeb),
             bubbles: BubbleStyle::WhatsApp,
@@ -204,17 +204,17 @@ impl Palette {
     pub fn light() -> Self {
         Self {
             dark: false,
-            window: Color32::from_rgb(0xf5, 0xf5, 0xf7),
+            window: Color32::from_rgb(0xff, 0xff, 0xff),
             panel: Color32::from_rgb(0xff, 0xff, 0xff),
-            surface: Color32::from_rgb(0xed, 0xed, 0xf0),
-            surface_hover: Color32::from_rgb(0xe2, 0xe2, 0xe7),
-            surface_active: Color32::from_rgb(0xd4, 0xd4, 0xda),
-            outline: Color32::from_rgb(0xe2, 0xe2, 0xe7),
-            text: Color32::from_rgb(0x1d, 0x1d, 0x1f),
+            surface: Color32::from_rgb(0xf6, 0xf5, 0xf4),
+            surface_hover: Color32::from_rgb(0xea, 0xe8, 0xe6),
+            surface_active: Color32::from_rgb(0xf0, 0xee, 0xec),
+            outline: Color32::from_rgb(0xe9, 0xe7, 0xe5),
+            text: Color32::from_rgb(0x11, 0x1b, 0x21),
             // Secondary and dim text reach WCAG AA (4.5:1) on the window,
             // panel, surface, chat, and menu colours.
-            secondary: Color32::from_rgb(0x54, 0x56, 0x5b),
-            dim: Color32::from_rgb(0x63, 0x66, 0x6b),
+            secondary: Color32::from_rgb(0x4a, 0x58, 0x60),
+            dim: Color32::from_rgb(0x59, 0x66, 0x6e),
             accent: Color32::from_rgb(0x12, 0x84, 0x43),
             accent_hover: Color32::from_rgb(0x0e, 0x6f, 0x37),
             on_accent: Color32::WHITE,
@@ -225,9 +225,44 @@ impl Palette {
             chat: Color32::from_rgb(0xef, 0xea, 0xe2),
             bubble_in: Color32::from_rgb(0xff, 0xff, 0xff),
             bubble_out: Color32::from_rgb(0xd9, 0xfd, 0xd3),
-            link: Color32::from_rgb(0x00, 0x66, 0xcc),
+            link: Color32::from_rgb(0x02, 0x7e, 0xb5),
             read: Color32::from_rgb(0x02, 0x7e, 0xb5),
             bubbles: BubbleStyle::WhatsApp,
+        }
+    }
+
+    /// WhatsApp Web's signature vibrant green for brand wordmarks, unread
+    /// badges, active picker underlines, and primary icon accents.
+    pub fn wa_brand(&self) -> Color32 {
+        if self.vibrant() {
+            self.accent
+        } else if self.dark {
+            Color32::from_rgb(0x21, 0xc0, 0x63)
+        } else {
+            Color32::from_rgb(0x1d, 0xaa, 0x61)
+        }
+    }
+
+    /// Selected filter chip background matching WhatsApp Web (`#D9FDD3` in
+    /// light mode, `#103529` in dark mode).
+    pub fn wa_chip_fill(&self) -> Color32 {
+        if self.vibrant() {
+            self.accent.gamma_multiply(0.20)
+        } else if self.dark {
+            Color32::from_rgb(0x10, 0x35, 0x29)
+        } else {
+            Color32::from_rgb(0xd9, 0xfd, 0xd3)
+        }
+    }
+
+    /// Selected filter chip label colour matching WhatsApp Web.
+    pub fn wa_chip_text(&self) -> Color32 {
+        if self.vibrant() {
+            self.accent
+        } else if self.dark {
+            Color32::from_rgb(0x21, 0xc0, 0x63)
+        } else {
+            Color32::from_rgb(0x15, 0x60, 0x3e)
         }
     }
 
@@ -264,24 +299,37 @@ impl Palette {
         }
     }
 
-    /// The navigation rail's background: Apple macOS sidebar surface — subtly
-    /// elevated charcoal in dark mode (`#1f2022`) and soft grey (`#f4f4f6`) in
-    /// light mode, while respecting custom theme palettes.
+    /// The navigation rail's background: Apple macOS elevated frosted charcoal
+    /// in dark mode (`#222325`, visibly lighter than the `#161717` chat list)
+    /// and soft grey in light mode, while respecting custom theme palettes.
     pub fn rail(&self) -> Color32 {
         let sidebar = self.sidebar();
-        let shade = if self.dark {
-            DARK_RAIL_SHADE
+        if self.dark {
+            // Lift dark charcoal slightly toward warm grey so the sidebar reads
+            // as an elevated macOS material panel beside the deeper chat list.
+            let lift = 0.055;
+            let channel = |value: u8| {
+                (f32::from(value) + (255.0 - f32::from(value)) * lift)
+                    .round()
+                    .clamp(0.0, 255.0) as u8
+            };
+            Color32::from_rgba_premultiplied(
+                channel(sidebar.r()),
+                channel(sidebar.g()),
+                channel(sidebar.b()),
+                sidebar.a(),
+            )
         } else {
-            RAIL_SHADE
-        };
-        let keep = 1.0 - shade;
-        let channel = |value: u8| (f32::from(value) * keep).round() as u8;
-        Color32::from_rgba_premultiplied(
-            channel(sidebar.r()),
-            channel(sidebar.g()),
-            channel(sidebar.b()),
-            (f32::from(sidebar.a()) + (255.0 - f32::from(sidebar.a())) * shade).round() as u8,
-        )
+            let shade = RAIL_SHADE;
+            let keep = 1.0 - shade;
+            let channel = |value: u8| (f32::from(value) * keep).round() as u8;
+            Color32::from_rgba_premultiplied(
+                channel(sidebar.r()),
+                channel(sidebar.g()),
+                channel(sidebar.b()),
+                (f32::from(sidebar.a()) + (255.0 - f32::from(sidebar.a())) * shade).round() as u8,
+            )
+        }
     }
 
     /// The conversation's background on a vibrant theme: mostly `color`,
@@ -332,54 +380,54 @@ impl Palette {
         Stroke::new(1.0, self.text.gamma_multiply(0.08))
     }
 
-    /// Translucent macOS toolbar tint over frosted glass for headers across
-    /// every theme (Dark, Light, System, Messages, and custom palettes).
+    /// Translucent macOS Liquid Glass veil for floating headers so blurred
+    /// content glows softly behind the toolbar.
     pub fn glass_header(&self) -> Color32 {
         if self.vibrant() {
             self.vibrant_header(self.chat)
         } else if self.dark {
-            self.panel.gamma_multiply(0.70)
+            self.panel.gamma_multiply(0.46)
         } else {
-            self.panel.gamma_multiply(0.76)
+            self.panel.gamma_multiply(0.58)
         }
     }
 
-    /// Translucent macOS control glass for floating capsules, circular buttons,
-    /// composer field, and date chips.
+    /// Translucent macOS Liquid Glass control tint for floating capsules,
+    /// circular buttons, composer field, and date chips.
     pub fn glass_control(&self) -> Color32 {
         if self.vibrant() {
             self.glass()
         } else if self.dark {
-            self.surface.gamma_multiply(0.72)
+            self.surface.gamma_multiply(0.44)
         } else {
-            self.panel.gamma_multiply(0.80)
+            self.panel.gamma_multiply(0.56)
         }
     }
 
     /// Hovered state of [`Self::glass_control`].
     pub fn glass_control_hover(&self) -> Color32 {
         if self.dark {
-            self.surface_hover.gamma_multiply(0.84)
+            self.surface_hover.gamma_multiply(0.58)
         } else {
-            self.surface_hover.gamma_multiply(0.88)
+            self.surface_hover.gamma_multiply(0.68)
         }
     }
 
     /// Translucent macOS popover / modal glass over OpenGL backdrop blur.
     pub fn glass_popup(&self) -> Color32 {
         if self.dark {
-            self.overlay.gamma_multiply(0.76)
+            self.overlay.gamma_multiply(0.56)
         } else {
-            self.overlay.gamma_multiply(0.82)
+            self.overlay.gamma_multiply(0.74)
         }
     }
 
-    /// Crisp 1-point luminous inner border around frosted glass surfaces.
+    /// Crisp 1-point luminous specular rim around Liquid Glass surfaces.
     pub fn glass_border(&self) -> Stroke {
         if self.dark {
-            Stroke::new(1.0, Color32::from_white_alpha(28))
+            Stroke::new(1.0, Color32::from_white_alpha(40))
         } else {
-            Stroke::new(1.0, Color32::from_black_alpha(20))
+            Stroke::new(1.0, Color32::from_black_alpha(24))
         }
     }
 
@@ -625,7 +673,6 @@ const SIDEBAR_TINT: f32 = 0.35;
 /// How much black the rail lays over the chat list's colour in a light
 /// palette.
 const RAIL_SHADE: f32 = 0.05;
-const DARK_RAIL_SHADE: f32 = 0.22;
 /// How much denser than the palette's shadow colour a bubble's shadow is.
 const SHADOW_DENSITY: f32 = 1.04;
 /// How far a dark theme's raised edge moves from the surface toward the text.
@@ -670,8 +717,8 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color32 {
 pub const RADIUS: u8 = 8;
 pub const RADIUS_SMALL: u8 = 4;
 pub const FOCUS_STROKE_WIDTH: f32 = 1.0;
-pub const ROW_HEIGHT: f32 = 68.0;
-pub const TOP_BAR_HEIGHT: f32 = 60.0;
+pub const ROW_HEIGHT: f32 = 74.0;
+pub const TOP_BAR_HEIGHT: f32 = 64.0;
 
 pub fn regular(size: f32) -> egui::FontId {
     fastframe_fonts::Weight::Regular.font_id(size)
@@ -706,7 +753,7 @@ pub fn install(ctx: &egui::Context) {
     egui_extras::install_image_loaders(ctx);
     // Served by a loader that never forgets them, so `reduce_texture_memory`
     // below cannot leave an icon drawn at two sizes without bytes.
-    fastframe_icons::install::<Icon>(ctx);
+    install_phosphor_icons(ctx);
     // The drawn caption buttons' fallback glyphs.
     fastframe_titlebar::install(ctx);
     // Drop the raw bytes and the decoded pixels once a texture is on the GPU.
@@ -738,7 +785,7 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     visuals.weak_text_color = Some(palette.secondary);
     visuals.hyperlink_color = palette.link;
     visuals.selection.bg_fill = palette.accent.gamma_multiply(0.35);
-    visuals.selection.stroke = Stroke::new(FOCUS_STROKE_WIDTH, palette.accent);
+    visuals.selection.stroke = palette.glass_border();
     visuals.window_stroke = Stroke::new(1.0, palette.outline);
     visuals.window_corner_radius = CornerRadius::same(RADIUS + 2);
     visuals.menu_corner_radius = CornerRadius::same(RADIUS);
@@ -931,108 +978,219 @@ pub fn apply_text_rendering_change(ctx: &egui::Context) -> bool {
     changed
 }
 
-fastframe_icons::icons! {
-    /// Every icon the interface draws. Icons Spotifast ships too come from
-    /// fastframe-icons (`lucide`); the rest are WhatsappBro's own files.
+macro_rules! phosphor_icons {
+    (
+        $(#[$meta:meta])*
+        pub enum Icon {
+            $(
+                $variant:ident => ($uri:literal, $svg:expr)
+            ),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+        pub enum Icon {
+            $($variant,)*
+        }
+
+        impl Icon {
+            /// Every icon, in declaration order.
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
+
+            /// The URI egui loads this icon by.
+            #[must_use]
+            pub const fn uri(self) -> &'static str {
+                match self {
+                    $(Self::$variant => concat!("bytes://whatsappbro-phosphor-", $uri, ".svg"),)*
+                }
+            }
+
+            /// The raw Phosphor SVG string for this icon.
+            #[must_use]
+            const fn raw_svg(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $svg,)*
+                }
+            }
+
+            /// An icon image at `size` points square, tinted `tint`.
+            #[must_use]
+            pub fn image(self, tint: Color32, size: f32) -> egui::Image<'static> {
+                egui::Image::new(self.uri())
+                    .tint(tint)
+                    .fit_to_exact_size(Vec2::splat(size))
+            }
+        }
+    };
+}
+
+phosphor_icons! {
+    /// Every icon the interface draws, powered by the `phosphor-svgs` icon
+    /// library (rounded SF-Symbols-inspired vector icons).
     pub enum Icon {
-        prefix: "whatsappbro-icon-",
-        directory: "../assets/icons/",
-        Archive => "archive",
-        ArrowDown => "arrow-down",
-        ArrowLeft => lucide "arrow-left",
-        Ban => "ban",
-        Bell => "bell",
-        BellOff => "bell-off",
-        Calendar => "calendar",
-        Check => lucide "check",
-        CheckCheck => "check-check",
-        ChevronDown => lucide "chevron-down",
-        ChevronLeft => lucide "chevron-left",
-        ChevronRight => lucide "chevron-right",
-        ChevronUp => lucide "chevron-up",
-        ListChecks => "list-checks",
-        CircleAlert => lucide "circle-alert",
-        CircleCheck => lucide "circle-check",
-        CircleX => lucide "circle-x",
-        Clock => lucide "clock",
-        Contact => "contact",
-        DeliveryTick => "delivery-tick",
-        DeliveryTicks => "delivery-ticks",
-        Copy => lucide "copy",
-        Download => "download",
-        Timer => "timer",
-        Ellipsis => lucide "ellipsis",
-        Eraser => "eraser",
-        ExternalLink => lucide "external-link",
-        Eye => lucide "eye",
-        EyeOff => lucide "eye-off",
-        FileText => "file-text",
-        Forward => "forward",
-        Gif => "gif",
-        Heart => "heart",
-        Image => "image",
-        Info => lucide "info",
-        Keyboard => "keyboard",
-        Link => "link",
-        Lock => lucide "lock",
-        LockOpen => "lock-open",
-        LogOut => lucide "log-out",
-        MapPin => "map-pin",
-        Maximize => lucide "maximize-2",
-        MessageCircle => "message-circle",
-        Mic => lucide "mic",
-        MicOff => "mic-off",
-        Minimize => lucide "minimize-2",
-        Minus => lucide "minus",
-        Monitor => lucide "monitor",
-        Moon => lucide "moon",
-        Music => "music",
-        PanelLeft => lucide "panel-left",
-        Paperclip => "paperclip",
-        Pause => lucide "pause",
-        Pencil => lucide "pencil",
-        Phone => "phone",
-        PhoneIncoming => "phone-incoming",
-        PhoneMissed => "phone-missed",
-        PhoneOff => "phone-off",
-        PhoneOutgoing => "phone-outgoing",
-        PhonePlus => "phone-plus",
-        Pin => lucide "pin",
-        PinOff => lucide "pin-off",
-        Play => lucide "play",
-        Plus => lucide "plus",
-        QrCode => "qr-code",
-        Refresh => lucide "refresh-cw",
-        RotateLeft => "rotate-ccw",
-        RotateRight => "rotate-cw",
-        Reply => "reply",
-        Search => lucide "search",
-        Send => "send",
-        Settings => lucide "settings",
-        Shield => "shield",
-        ShieldOff => "shield-off",
-        Smartphone => lucide "smartphone",
-        Smile => "smile",
-        SquarePen => lucide "square-pen",
-        Star => "star",
-        StarFill => "star-fill",
-        StarOff => "star-off",
-        Sticker => "sticker",
-        Sun => lucide "sun",
-        Tag => "tag",
-        Trash => lucide "trash-2",
-        User => lucide "user",
-        UserMinus => "user-minus",
-        UserPlus => "user-plus",
-        Users => lucide "users",
-        Video => "video",
-        VideoOff => "video-off",
-        ViewOnce => "view-once",
-        Volume2 => lucide "volume-2",
-        VolumeX => lucide "volume-x",
-        WifiOff => "wifi-off",
-        X => lucide "x",
+        Archive => ("archive", phosphor_svgs::style::regular::ARCHIVE),
+        AiRing => ("ai-ring", phosphor_svgs::style::regular::INFINITY),
+        Status => ("status", include_str!("../assets/icons/status.svg")),
+        ArrowDown => ("arrow-down", phosphor_svgs::style::regular::ARROW_DOWN),
+        ArrowLeft => ("arrow-left", phosphor_svgs::style::regular::ARROW_LEFT),
+        Ban => ("ban", phosphor_svgs::style::regular::PROHIBIT),
+        Bell => ("bell", phosphor_svgs::style::regular::BELL),
+        BellOff => ("bell-off", phosphor_svgs::style::regular::BELL_SLASH),
+        Calendar => ("calendar", phosphor_svgs::style::regular::CALENDAR),
+        Camera => ("camera", phosphor_svgs::style::regular::CAMERA),
+        CatActivity => ("cat-activity", phosphor_svgs::style::regular::BASKETBALL),
+        CatFlags => ("cat-flags", phosphor_svgs::style::regular::FLAG),
+        CatFood => ("cat-food", phosphor_svgs::style::regular::COFFEE),
+        CatNature => ("cat-nature", phosphor_svgs::style::regular::PAW_PRINT),
+        CatObjects => ("cat-objects", phosphor_svgs::style::regular::LIGHTBULB),
+        CatPeople => ("cat-people", phosphor_svgs::style::regular::USER),
+        CatSymbols => ("cat-symbols", phosphor_svgs::style::regular::MUSIC_NOTES),
+        CatTravel => ("cat-travel", phosphor_svgs::style::regular::CAR),
+        ChatPlus => ("chat-plus", phosphor_svgs::style::regular::CHAT_CIRCLE_TEXT),
+        Check => ("check", phosphor_svgs::style::regular::CHECK),
+        CheckCheck => ("check-check", phosphor_svgs::style::regular::CHECKS),
+        CheckSquare => ("check-square", phosphor_svgs::style::regular::CHECK_SQUARE),
+        ChevronDown => ("chevron-down", phosphor_svgs::style::regular::CARET_DOWN),
+        ChevronLeft => ("chevron-left", phosphor_svgs::style::regular::CARET_LEFT),
+        ChevronRight => ("chevron-right", phosphor_svgs::style::regular::CARET_RIGHT),
+        ChevronUp => ("chevron-up", phosphor_svgs::style::regular::CARET_UP),
+        ListChecks => ("list-checks", phosphor_svgs::style::regular::LIST_CHECKS),
+        CircleAlert => ("circle-alert", phosphor_svgs::style::regular::WARNING_CIRCLE),
+        CircleCheck => ("circle-check", phosphor_svgs::style::regular::CHECK_CIRCLE),
+        CirclePlus => ("circle-plus", phosphor_svgs::style::regular::PLUS_CIRCLE),
+        CircleX => ("circle-x", phosphor_svgs::style::regular::X_CIRCLE),
+        Clock => ("clock", phosphor_svgs::style::regular::CLOCK),
+        Contact => ("contact", phosphor_svgs::style::regular::ADDRESS_BOOK),
+        DeliveryTick => ("delivery-tick", include_str!("../assets/icons/telegram-delivery-tick.svg")),
+        DeliveryTicks => ("delivery-ticks", include_str!("../assets/icons/telegram-delivery-ticks.svg")),
+        Copy => ("copy", phosphor_svgs::style::regular::COPY),
+        Download => ("download", phosphor_svgs::style::regular::DOWNLOAD),
+        Timer => ("timer", phosphor_svgs::style::regular::TIMER),
+        Ellipsis => ("ellipsis", phosphor_svgs::style::bold::DOTS_THREE),
+        Eraser => ("eraser", phosphor_svgs::style::regular::ERASER),
+        ExternalLink => ("external-link", phosphor_svgs::style::regular::ARROW_SQUARE_OUT),
+        Eye => ("eye", phosphor_svgs::style::regular::EYE),
+        EyeOff => ("eye-off", phosphor_svgs::style::regular::EYE_SLASH),
+        FileText => ("file-text", phosphor_svgs::style::regular::FILE_TEXT),
+        Forward => ("forward", phosphor_svgs::style::regular::ARROW_BEND_UP_RIGHT),
+        Gif => ("gif", phosphor_svgs::style::regular::GIF),
+        Heart => ("heart", phosphor_svgs::style::regular::HEART),
+        Image => ("image", phosphor_svgs::style::regular::IMAGE),
+        Info => ("info", phosphor_svgs::style::regular::INFO),
+        Keyboard => ("keyboard", phosphor_svgs::style::regular::KEYBOARD),
+        Link => ("link", phosphor_svgs::style::regular::LINK),
+        Lock => ("lock", phosphor_svgs::style::regular::LOCK),
+        LockOpen => ("lock-open", phosphor_svgs::style::regular::LOCK_OPEN),
+        LogOut => ("log-out", phosphor_svgs::style::regular::SIGN_OUT),
+        MapPin => ("map-pin", phosphor_svgs::style::regular::MAP_PIN),
+        Maximize => ("maximize", phosphor_svgs::style::regular::ARROWS_OUT_SIMPLE),
+        MessageCircle => ("message-circle", phosphor_svgs::style::regular::CHATS_CIRCLE),
+        Mic => ("mic", phosphor_svgs::style::regular::MICROPHONE),
+        MicOff => ("mic-off", phosphor_svgs::style::regular::MICROPHONE_SLASH),
+        Minimize => ("minimize", phosphor_svgs::style::regular::ARROWS_IN_SIMPLE),
+        Minus => ("minus", phosphor_svgs::style::regular::MINUS),
+        Monitor => ("monitor", phosphor_svgs::style::regular::MONITOR),
+        Moon => ("moon", phosphor_svgs::style::regular::MOON),
+        MoreVert => ("more-vert", phosphor_svgs::style::bold::DOTS_THREE_VERTICAL),
+        Music => ("music", phosphor_svgs::style::regular::MUSIC_NOTES),
+        PanelLeft => ("panel-left", phosphor_svgs::style::regular::SIDEBAR_SIMPLE),
+        Paperclip => ("paperclip", phosphor_svgs::style::regular::PAPERCLIP),
+        Pause => ("pause", phosphor_svgs::style::fill::PAUSE),
+        Pencil => ("pencil", phosphor_svgs::style::regular::PENCIL_SIMPLE),
+        Phone => ("phone", phosphor_svgs::style::regular::PHONE),
+        PhoneIncoming => ("phone-incoming", phosphor_svgs::style::regular::PHONE_INCOMING),
+        PhoneMissed => ("phone-missed", phosphor_svgs::style::regular::PHONE_X),
+        PhoneOff => ("phone-off", phosphor_svgs::style::regular::PHONE_DISCONNECT),
+        PhoneOutgoing => ("phone-outgoing", phosphor_svgs::style::regular::PHONE_OUTGOING),
+        PhonePlus => ("phone-plus", phosphor_svgs::style::regular::PHONE_PLUS),
+        Pin => ("pin", phosphor_svgs::style::regular::PUSH_PIN),
+        PinOff => ("pin-off", phosphor_svgs::style::regular::PUSH_PIN_SLASH),
+        Play => ("play", phosphor_svgs::style::fill::PLAY),
+        Plus => ("plus", phosphor_svgs::style::bold::PLUS),
+        QrCode => ("qr-code", phosphor_svgs::style::regular::QR_CODE),
+        Refresh => ("refresh", phosphor_svgs::style::regular::ARROWS_CLOCKWISE),
+        RotateLeft => ("rotate-ccw", phosphor_svgs::style::regular::ARROW_COUNTER_CLOCKWISE),
+        RotateRight => ("rotate-cw", phosphor_svgs::style::regular::ARROW_CLOCKWISE),
+        Reply => ("reply", phosphor_svgs::style::regular::ARROW_BEND_UP_LEFT),
+        Search => ("search", phosphor_svgs::style::regular::MAGNIFYING_GLASS),
+        Send => ("send", phosphor_svgs::style::fill::PAPER_PLANE_RIGHT),
+        Settings => ("settings", phosphor_svgs::style::regular::GEAR),
+        Shield => ("shield", phosphor_svgs::style::regular::SHIELD),
+        ShieldOff => ("shield-off", phosphor_svgs::style::regular::SHIELD_SLASH),
+        Smartphone => ("smartphone", phosphor_svgs::style::regular::DEVICE_MOBILE),
+        Smile => ("smile", phosphor_svgs::style::regular::SMILEY),
+        SquarePen => ("square-pen", phosphor_svgs::style::regular::NOTE_PENCIL),
+        Star => ("star", phosphor_svgs::style::regular::STAR),
+        StarFill => ("star-fill", phosphor_svgs::style::fill::STAR),
+        StarOff => ("star-off", phosphor_svgs::style::regular::STAR_HALF),
+        Sticker => ("sticker", phosphor_svgs::style::regular::STICKER),
+        Sun => ("sun", phosphor_svgs::style::regular::SUN),
+        Tag => ("tag", phosphor_svgs::style::regular::TAG),
+        Trash => ("trash", phosphor_svgs::style::regular::TRASH),
+        User => ("user", phosphor_svgs::style::regular::USER),
+        UserCircle => ("user-circle", phosphor_svgs::style::regular::USER_CIRCLE),
+        UserMinus => ("user-minus", phosphor_svgs::style::regular::USER_MINUS),
+        UserPlus => ("user-plus", phosphor_svgs::style::regular::USER_PLUS),
+        Users => ("users", phosphor_svgs::style::regular::USERS),
+        Video => ("video", phosphor_svgs::style::regular::VIDEO_CAMERA),
+        VideoOff => ("video-off", phosphor_svgs::style::regular::VIDEO_CAMERA_SLASH),
+        ViewOnce => ("view-once", phosphor_svgs::style::regular::NUMBER_CIRCLE_ONE),
+        Volume2 => ("volume-2", phosphor_svgs::style::regular::SPEAKER_HIGH),
+        VolumeX => ("volume-x", phosphor_svgs::style::regular::SPEAKER_SLASH),
+        WifiOff => ("wifi-off", phosphor_svgs::style::regular::WIFI_SLASH),
+        X => ("x", phosphor_svgs::style::bold::X),
     }
+}
+
+/// Serves white-tinted Phosphor SVG bytes to egui and keeps them cached across
+/// `reduce_texture_memory` sweeps so every icon stays sharp at any size.
+struct PhosphorIconLoader;
+
+fn phosphor_white_svgs() -> &'static Vec<std::sync::Arc<[u8]>> {
+    static CACHE: std::sync::OnceLock<Vec<std::sync::Arc<[u8]>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        Icon::ALL
+            .iter()
+            .map(|icon| {
+                let white = icon
+                    .raw_svg()
+                    .replace("fill=\"currentColor\"", "fill=\"#ffffff\"")
+                    .replace("stroke=\"currentColor\"", "stroke=\"#ffffff\"");
+                std::sync::Arc::<[u8]>::from(white.into_bytes())
+            })
+            .collect()
+    })
+}
+
+impl egui::load::BytesLoader for PhosphorIconLoader {
+    fn id(&self) -> &str {
+        "whatsappbro-phosphor-icons"
+    }
+
+    fn load(&self, _: &egui::Context, uri: &str) -> egui::load::BytesLoadResult {
+        match Icon::ALL.iter().position(|icon| icon.uri() == uri) {
+            Some(index) => Ok(egui::load::BytesPoll::Ready {
+                size: None,
+                bytes: egui::load::Bytes::Shared(std::sync::Arc::clone(
+                    &phosphor_white_svgs()[index],
+                )),
+                mime: Some("image/svg+xml".to_owned()),
+            }),
+            None => Err(egui::load::LoadError::NotSupported),
+        }
+    }
+
+    fn forget(&self, _uri: &str) {}
+
+    fn forget_all(&self) {}
+
+    fn byte_size(&self) -> usize {
+        phosphor_white_svgs().iter().map(|bytes| bytes.len()).sum()
+    }
+}
+
+fn install_phosphor_icons(ctx: &egui::Context) {
+    ctx.add_bytes_loader(std::sync::Arc::new(PhosphorIconLoader));
 }
 
 /// A static icon.
@@ -1089,7 +1247,7 @@ pub fn icon_button(
     }
 }
 
-/// Round filled icon button with Apple spring hover & tactile press.
+/// Round icon button with Apple Liquid Glass optics, spring hover & tactile press.
 pub fn circle_button(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -1110,18 +1268,75 @@ pub fn circle_button(
         let grow = if response.is_pointer_button_down_on() {
             0.93
         } else {
-            1.0 + 0.05 * hover_t
+            1.0 + 0.045 * hover_t
         };
         let radius = diameter / 2.0 * grow;
         let current_fill = blend(fill, fill_hover, hover_t);
-        ui.painter()
-            .add(egui::Shape::Circle(egui::epaint::CircleShape {
-                center: rect.center(),
-                radius,
-                fill: current_fill,
-                stroke: Stroke::new(1.0, Color32::from_white_alpha(24)),
-            }));
-        let icon_size = diameter * 0.46 * grow;
+        let orb_rect = Rect::from_center_size(rect.center(), Vec2::splat(radius * 2.0));
+        let corner = CornerRadius::from(radius);
+
+        let [r, g, b, a] = current_fill.to_srgba_unmultiplied();
+        let max_c = r.max(g).max(b);
+        let min_c = r.min(g).min(b);
+        let dark_neutral_surface = a >= 235 && max_c.saturating_sub(min_c) <= 22 && max_c <= 115;
+        let is_glass = a < 235 || dark_neutral_surface;
+
+        if is_glass {
+            let glass_fill = if dark_neutral_surface {
+                current_fill.gamma_multiply(0.62)
+            } else if fill.a() == 0 {
+                // Transparent-rest dark glass controls still get a subtle smoked
+                // Liquid Glass disc so the GPU rim refraction reads cleanly.
+                let base = Color32::from_rgba_unmultiplied(32, 40, 46, 118);
+                blend(
+                    base,
+                    if fill_hover.a() > 0 {
+                        Color32::from_rgba_unmultiplied(54, 66, 74, 168)
+                    } else {
+                        base
+                    },
+                    hover_t,
+                )
+            } else {
+                current_fill
+            };
+            let shadow = egui::epaint::Shadow {
+                offset: [0, 3],
+                blur: 12,
+                spread: 0,
+                color: Color32::from_black_alpha(96),
+            };
+            ui.painter().add(shadow.as_shape(orb_rect, corner));
+            ui.painter()
+                .add(crate::ui::glass::rounded(orb_rect, radius));
+            ui.painter().rect_filled(orb_rect, corner, glass_fill);
+            ui.painter().rect_stroke(
+                orb_rect,
+                corner,
+                Stroke::new(
+                    1.0,
+                    Color32::from_white_alpha((44.0 + 18.0 * hover_t).round() as u8),
+                ),
+                egui::StrokeKind::Inside,
+            );
+        } else {
+            let shadow = egui::epaint::Shadow {
+                offset: [0, 3],
+                blur: 11,
+                spread: 0,
+                color: Color32::from_black_alpha(84),
+            };
+            ui.painter().add(shadow.as_shape(orb_rect, corner));
+            ui.painter()
+                .add(egui::Shape::Circle(egui::epaint::CircleShape {
+                    center: rect.center(),
+                    radius,
+                    fill: current_fill,
+                    stroke: Stroke::new(1.0, Color32::from_white_alpha(48)),
+                }));
+        }
+
+        let icon_size = diameter * 0.48 * grow;
         let icon_rect = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
         icon.image(icon_color, icon_size).paint_at(ui, icon_rect);
     }

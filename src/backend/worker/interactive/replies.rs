@@ -1,7 +1,9 @@
 //! Maps known choices to whatsapp-rust message types. The library owns quoting,
 //! encryption, fanout, stanza classification, receipts, and disappearing timers.
 
-use super::super::{ChatId, Delivery, Event, Message, MessageField, Quoted, send_outgoing};
+use super::super::{
+    ChatId, Delivery, Event, Message, MessageField, Quoted, send_outgoing,
+};
 use super::*;
 
 fn present(value: Option<&str>) -> Option<&str> {
@@ -203,12 +205,20 @@ fn prepare(
     jid: &super::super::Jid,
     button: usize,
     choice: Option<usize>,
-) -> Option<wa::Message> {
+) -> Option<(wa::Message, bool)> {
     if source.from_me
         || source.edited
         || !matches!(source.content, Content::Interactive { card: Some(_), .. })
     {
         return None;
+    }
+    // Hatch / Muse Jarvis option pickers send a plain unquoted text message
+    // (`WAWebHatchJarvisOptionPicker` -> `sendTextMsgToChat`).
+    if choice.is_none()
+        && let Some(rich) = original.get_base_message().rich_response_message.as_option()
+        && let Some(reply) = super::super::bot_replies::jarvis_button_reply(rich, button)
+    {
+        return Some((reply, false));
     }
     let mut reply = response(original, button, choice)?;
     let sender = Worker::jid_of(&source.sender)?;
@@ -219,7 +229,9 @@ fn prepare(
         jid,
         original,
     );
-    reply.set_context_info(context).then_some(reply)
+    reply
+        .set_context_info(context)
+        .then_some((reply, true))
 }
 
 impl Worker {
@@ -245,16 +257,25 @@ impl Worker {
             let row = self.archive.message(&chat, &source_id).ok().flatten()?;
             let raw = self.archive.raw(&chat, &source_id).ok().flatten()?;
             let original = wa::Message::decode_from_slice(&raw).ok()?;
-            let reply = prepare(&row, &original, &jid, button, choice)?;
-            Some((row, reply))
+            let (reply, with_quote) = prepare(&row, &original, &jid, button, choice)?;
+            Some((row, reply, with_quote))
         })();
-        let Some((source, mut message)) = prepared else {
+        let Some((source, mut message, with_quote)) = prepared else {
             self.emit(Event::Error("This option is unavailable in WhatsappBro. Open the message in WhatsApp Web or on your phone.".into()));
             return;
         };
         let expiration = self.apply_ephemeral(&chat, &mut message);
         let id = client.generate_message_id().into_string();
         let content = classify(&message).expect("validated interactive reply");
+        let quoted = with_quote.then(|| Quoted {
+            labelled: Some(source.content.labelled()),
+            chat: None,
+            mentions: source.mentions,
+            id: source.id,
+            sender_name: source.sender_name.or_else(|| self.name_for(&source.sender)),
+            sender: source.sender,
+            summary: source.content.summary(),
+        });
         let row = Message {
             id: id.clone(),
             chat: chat.clone(),
@@ -266,15 +287,7 @@ impl Worker {
             status: Delivery::Pending,
             delivered_at: None,
             read_at: None,
-            quoted: Some(Quoted {
-                labelled: Some(source.content.labelled()),
-                chat: None,
-                mentions: source.mentions,
-                id: source.id,
-                sender_name: source.sender_name.or_else(|| self.name_for(&source.sender)),
-                sender: source.sender,
-                summary: source.content.summary(),
-            }),
+            quoted,
             reactions: Vec::new(),
             history_order: None,
             edited: false,
@@ -289,6 +302,7 @@ impl Worker {
             message: source_id,
             pending: true,
         });
+        let extra = self.outgoing_options_for(&chat);
         self.store_message(row, Some(message.encode_to_vec()), None);
         tokio::spawn(send_outgoing(
             client,
@@ -299,6 +313,7 @@ impl Worker {
             message,
             expiration,
             None,
+            extra,
         ));
     }
 }
@@ -469,8 +484,9 @@ mod tests {
                     .unwrap()
                     .contains("private-choice")
             );
-            let mut reply =
+            let (mut reply, with_quote) =
                 prepare(&source, &request, &Worker::jid_of(PEER).unwrap(), 0, choice).unwrap();
+            assert!(with_quote);
             assert!(reply.conversation.is_none());
             assert!(!reply.extended_text_message.is_set());
             assert!(reply.set_ephemeral_expiration(86400));

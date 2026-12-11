@@ -594,10 +594,28 @@ impl Worker {
             .into_iter()
             .filter_map(|raw| wa::Message::decode_from_slice(&raw).ok())
             .find_map(|message| {
-                let sticker = message.get_base_message().sticker_message.as_option()?;
+                let sticker = sticker_of(message.get_base_message())?;
                 let matches =
                     sticker_hash(sticker.file_sha256.as_deref(), None).as_deref() == Some(hash);
                 (matches && sticker.direct_path.is_some()).then(|| action_of_message(sticker))
+            })
+    }
+
+    /// Finds the embedded `AudioMessage` of a sound sticker already seen in
+    /// any archived chat, matched by the WebP sticker's hex content hash.
+    pub(super) fn archived_sticker_audio(&self, hash: &str) -> Option<wa::message::AudioMessage> {
+        self.archive
+            .sticker_message_raws(REFERENCE_SEARCH)
+            .ok()?
+            .into_iter()
+            .filter_map(|raw| wa::Message::decode_from_slice(&raw).ok())
+            .find_map(|message| {
+                let sticker = sticker_of(message.get_base_message())?;
+                let matches =
+                    sticker_hash(sticker.file_sha256.as_deref(), None).as_deref() == Some(hash);
+                matches
+                    .then(|| sticker_audio_of(sticker).cloned())
+                    .flatten()
             })
     }
 
@@ -1317,6 +1335,7 @@ mod tests {
                 state: MediaState::Idle,
             },
             animated: false,
+            audio: None,
         };
         let mut sticker = wa::message::StickerMessage::default();
         sticker.direct_path = Some(format!("/v/t62.15575-24/{id}.enc"));
@@ -1683,6 +1702,7 @@ mod tests {
                 state: MediaState::Idle,
             },
             animated: false,
+            audio: None,
         };
         let raw = {
             let mut proto = wa::Message::default();

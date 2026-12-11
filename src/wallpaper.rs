@@ -74,7 +74,14 @@ pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look) {
         return;
     }
 
-    let line = doodle_ink(look.color);
+    let raw_line = doodle_ink(look.color);
+    // On deep dark themes, keep the doodle texture whisper-subtle like macOS
+    // WhatsApp so bubbles and Liquid Glass pills pop cleanly.
+    let line = if look.color.r() < 36 && look.color.g() < 36 && look.color.b() < 36 {
+        raw_line.gamma_multiply(0.34)
+    } else {
+        raw_line
+    };
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let origin = pos2(0.0, 0.0);
     let first_x = origin.x + (rect.left() - origin.x).div_euclid(tile.x) * tile.x;

@@ -110,22 +110,18 @@ fn show_with_floating_header(app: &mut App, ui: &mut egui::Ui, with_banner: bool
                 .with_min_x(full.left())
                 .with_max_x(full.right());
             if bar.is_positive() {
-                ui.painter().set(glass_slot, super::glass::shape(bar, 0.0));
-                ui.painter().set(
-                    tint_slot,
-                    egui::Shape::rect_filled(bar, 0.0, palette.glass_header()),
-                );
-                ui.painter().set(
-                    line_slot,
-                    egui::Shape::rect_filled(
-                        Rect::from_min_max(
-                            pos2(bar.left(), bar.bottom() - 1.0),
-                            pos2(bar.right(), bar.bottom()),
-                        ),
-                        0.0,
-                        palette.glass_border().color,
-                    ),
-                );
+                ui.painter().set(glass_slot, super::glass::shape(bar, 10.0));
+                let mut mesh = egui::Mesh::default();
+                let top_col = palette.panel.gamma_multiply(if palette.dark { 0.86 } else { 0.90 });
+                let bot_col = palette.panel.gamma_multiply(if palette.dark { 0.62 } else { 0.70 });
+                mesh.colored_vertex(bar.left_top(), top_col);
+                mesh.colored_vertex(bar.right_top(), top_col);
+                mesh.colored_vertex(bar.right_bottom(), bot_col);
+                mesh.colored_vertex(bar.left_bottom(), bot_col);
+                mesh.add_triangle(0, 1, 2);
+                mesh.add_triangle(0, 2, 3);
+                ui.painter().set(tint_slot, egui::Shape::mesh(mesh));
+                ui.painter().set(line_slot, egui::Shape::Noop);
             }
             bar
         })
@@ -159,6 +155,16 @@ fn body(app: &mut App, ui: &mut egui::Ui, under: f32) {
             ui.add_space(under);
         }
         super::calls::list(app, ui);
+    } else if app.page == Page::Status {
+        if under > 0.0 {
+            ui.add_space(under);
+        }
+        super::status::list(app, ui);
+    } else if app.page == Page::Ai {
+        if under > 0.0 {
+            ui.add_space(under);
+        }
+        super::ai::list(app, ui);
     } else {
         list_under(app, ui, under);
     }
@@ -268,10 +274,11 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
 
 /// The header's title beside our avatar: the tab the list shows.
 fn tab_title(page: &Page) -> &'static str {
-    if *page == Page::Calls {
-        "Calls"
-    } else {
-        "Chats"
+    match page {
+        Page::Calls => "Calls",
+        Page::Status => "Updates",
+        Page::Ai => "Meta AI",
+        _ => "Chats",
     }
 }
 
@@ -307,6 +314,24 @@ fn new_call_header(app: &mut App, ui: &mut egui::Ui, title: f32, buttons: f32) {
 fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let width = ui.available_width();
+    if app.page == Page::Status {
+        return;
+    }
+    if app.page == Page::Ai {
+        let hint = crate::i18n::gettext(app.locale, "Search AI assistants");
+        let mut text = app.ai_search.clone();
+        widgets::search_field(
+            ui,
+            &palette,
+            egui::Id::new("ai-search"),
+            &mut text,
+            hint.as_ref(),
+            width,
+        )
+        .tab_stop(Stop::Search);
+        app.ai_search = text;
+        return;
+    }
     if app.page == Page::Calls {
         let hint = crate::i18n::gettext(app.locale, "Search name or number");
         let (id, mut text) = if app.new_call {
@@ -468,9 +493,9 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
         });
 }
 
-/// Apple macOS-style list header row: circular `•••` menu button on the left,
-/// centered bold `"Chats"` / `"Calls"` title, and a vibrant green circular `+`
-/// button on the right (with Back arrow when inside a sub-folder).
+/// Apple macOS/iOS-style list header row: circular `•••` menu button on the left,
+/// centered bold `"Chats"` / `"Updates"` / `"Calls"` title, and a vibrant green
+/// circular `+` button on the right (with Back arrow when inside a sub-folder).
 fn apple_list_header_row(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -486,11 +511,11 @@ fn apple_list_header_row(
         new_call_header(app, ui, 17.0, buttons_width);
         return;
     }
-    if app.page != Page::Calls && app.show_starred {
+    if !matches!(app.page, Page::Calls | Page::Status | Page::Ai) && app.show_starred {
         if theme::circle_button(
             ui,
             Icon::ArrowLeft,
-            32.0,
+            34.0,
             palette.surface,
             palette.surface_hover,
             palette.text,
@@ -510,11 +535,13 @@ fn apple_list_header_row(
         );
         return;
     }
-    if app.page != Page::Calls && (app.show_archived || app.locked_folder) {
+    if !matches!(app.page, Page::Calls | Page::Status | Page::Ai)
+        && (app.show_archived || app.locked_folder)
+    {
         if theme::circle_button(
             ui,
             Icon::ArrowLeft,
-            32.0,
+            34.0,
             palette.surface,
             palette.surface_hover,
             palette.text,
@@ -545,19 +572,33 @@ fn apple_list_header_row(
         return;
     }
 
-    // Left circular `•••` button (Apple WhatsApp list options menu)
+    // Left plump Liquid Glass `•••` circle button (38px, matching macOS/iOS WhatsApp)
     let narrow = super::narrow(ui.ctx());
     let more_tip = crate::i18n::gettext(app.locale, "More");
-    let more_btn = theme::circle_button(
-        ui,
-        Icon::Ellipsis,
-        32.0,
-        palette.surface,
-        palette.surface_hover,
-        palette.text,
-        more_tip.as_ref(),
-    );
-    let more_btn = if !narrow && app.page != Page::Calls {
+    let (more_rect, more_btn) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
+    theme::reveal_focus(&more_btn);
+    theme::focus_outline(ui, more_btn.id, more_rect, 19.0);
+    if ui.is_rect_visible(more_rect) {
+        let hover_t = crate::motion::hover(ui.ctx(), more_btn.id.with("hover"), more_btn.hovered());
+        let press = if more_btn.is_pointer_button_down_on() {
+            0.93
+        } else {
+            1.0 + 0.04 * hover_t
+        };
+        let draw_rect = Rect::from_center_size(more_rect.center(), Vec2::splat(38.0 * press));
+        let fill = theme::blend(palette.glass_control(), palette.glass_control_hover(), hover_t);
+        ui.painter().add(super::glass::surface(
+            palette,
+            draw_rect,
+            draw_rect.width() / 2.0,
+            fill,
+        ));
+        theme::paint_icon(ui, Icon::Ellipsis, draw_rect, 20.0 * press, palette.text);
+    }
+    let more_btn = more_btn
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(more_tip.as_ref());
+    let more_btn = if !narrow && !matches!(app.page, Page::Calls | Page::Status | Page::Ai) {
         more_btn.tab_stop(Stop::Sidebar)
     } else {
         more_btn
@@ -581,10 +622,11 @@ fn apple_list_header_row(
         true,
     );
     egui::Popup::menu(&more_btn)
+        .gap(8.0)
         .width(menu_w)
-        .frame(widgets::glass_menu_frame(palette, 6, 13))
+        .frame(widgets::glass_menu_frame(palette, 8, 16))
         .show(|ui| {
-            widgets::with_glass_popup(ui, palette, 6.0, 13.0, |ui| {
+            widgets::with_glass_popup(ui, palette, 8.0, 16.0, |ui| {
                 if widgets::menu_item(ui, palette, Some(Icon::Users), new_group_label.as_ref()) {
                     app.actions.push(Action::StartNewGroup);
                 }
@@ -592,7 +634,7 @@ fn apple_list_header_row(
                     app.actions.push(Action::ToggleStarred);
                 }
                 if !narrow
-                    && app.page != Page::Calls
+                    && !matches!(app.page, Page::Calls | Page::Status | Page::Ai)
                     && widgets::menu_item(ui, palette, Some(Icon::PanelLeft), hide_label)
                 {
                     app.actions.push(Action::ToggleSidebar);
@@ -604,13 +646,13 @@ fn apple_list_header_row(
             });
         });
 
-    // Centered bold title ("Chats" or "Calls")
+    // Centered bold title ("Chats", "Updates", "Calls", "Meta AI")
     let title_str = crate::i18n::gettext(app.locale, tab_title(&app.page));
-    let title_font = theme::semibold(16.5);
+    let title_font = theme::semibold(18.0);
     let title_galley = ui
         .painter()
         .layout_no_wrap(title_str.to_string(), title_font, palette.text);
-    let free_between = row_rect.width() - 32.0 - 32.0 - right_room - 24.0;
+    let free_between = row_rect.width() - 38.0 - 38.0 - right_room - 24.0;
     if title_galley.size().x <= free_between {
         let center_x = (row_rect.left() + (row_rect.right() - right_room)) / 2.0;
         ui.painter().galley(
@@ -623,14 +665,41 @@ fn apple_list_header_row(
         );
     }
 
-    // Right vibrant green circular `+` button
+    // Right vibrant green Liquid Glass `+` orb (38px, matching iOS/macOS WhatsApp)
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.add_space(right_room);
-        if app.page == Page::Calls {
+        if app.page == Page::Status {
+            let add_btn = theme::circle_button(
+                ui,
+                Icon::Plus,
+                38.0,
+                palette.accent,
+                palette.accent_hover,
+                palette.on_accent,
+                crate::i18n::gettext(app.locale, "Add status").as_ref(),
+            )
+            .tab_stop(Stop::NewChat);
+            super::status::add_status_menu(app, ui, &add_btn);
+        } else if app.page == Page::Ai {
+            if theme::circle_button(
+                ui,
+                Icon::Refresh,
+                38.0,
+                palette.surface,
+                palette.surface_hover,
+                palette.text,
+                crate::i18n::gettext(app.locale, "Refresh AI assistants").as_ref(),
+            )
+            .tab_stop(Stop::NewChat)
+            .clicked()
+            {
+                app.actions.push(Action::RefreshAiBots);
+            }
+        } else if app.page == Page::Calls {
             if theme::circle_button(
                 ui,
                 Icon::Plus,
-                32.0,
+                38.0,
                 palette.accent,
                 palette.accent_hover,
                 palette.on_accent,
@@ -646,7 +715,7 @@ fn apple_list_header_row(
             if theme::circle_button(
                 ui,
                 Icon::Plus,
-                32.0,
+                38.0,
                 palette.accent,
                 palette.accent_hover,
                 palette.on_accent,
@@ -1680,7 +1749,7 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
         }
         let avatar_rect =
-            Rect::from_center_size(pos2(rect.left() + 38.0, rect.center().y), Vec2::splat(48.0));
+            Rect::from_center_size(pos2(rect.left() + 40.0, rect.center().y), Vec2::splat(50.0));
         let picture = app.avatar(&chat.id);
         widgets::paint_avatar(
             ui,
@@ -1694,7 +1763,7 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
             widgets::paint_disappearing_badge(ui, &palette, avatar_rect);
         }
 
-        let left = rect.left() + 76.0;
+        let left = rect.left() + 78.0;
         let right = rect.right() - 16.0;
         let stamp = if chat.last_activity > 0 {
             crate::util::chat_stamp(app.locale, chat.last_activity)
@@ -1709,8 +1778,8 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         };
         let stamp_galley = ui
             .painter()
-            .layout_no_wrap(stamp, theme::regular(11.5), stamp_color);
-        let name_top = rect.top() + 14.0;
+            .layout_no_wrap(stamp, theme::regular(12.5), stamp_color);
+        let name_top = rect.top() + 15.0;
         ui.painter().galley(
             pos2(right - stamp_galley.size().x, name_top + 1.0),
             stamp_galley.clone(),
@@ -1718,16 +1787,16 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         );
         let name_width = (right - stamp_galley.size().x - 8.0 - left).max(0.0);
         let name_font = if unread {
-            theme::semibold(14.5)
+            theme::semibold(15.5)
         } else {
-            theme::medium(14.5)
+            theme::medium(15.5)
         };
         let name = widgets::line(ui, &title, name_font, palette.text, name_width, 1);
         name.paint(ui, pos2(left, name_top), palette.text);
 
         // Leave room for badges beside the latest-message preview.
         let mut badge_right = right;
-        let line_y = rect.top() + 38.0;
+        let line_y = rect.top() + 41.0;
         if unread {
             let width = widgets::unread_indicator(
                 ui,
@@ -2360,7 +2429,7 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         crate::i18n::gettext(locale, "Leave group")
     };
     if chat.can_leave(&app.our_ids())
-        && widgets::menu_item(ui, palette, Some(Icon::LogOut), leave_label.as_ref())
+        && widgets::menu_item_danger(ui, palette, Some(Icon::LogOut), leave_label.as_ref())
     {
         app.actions
             .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(
@@ -2440,7 +2509,7 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
                 chat.id.clone(),
             )));
     }
-    if widgets::menu_item_enabled(
+    if widgets::menu_item_danger_enabled(
         ui,
         palette,
         Some(Icon::Trash),

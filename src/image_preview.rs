@@ -334,6 +334,8 @@ pub struct StickerPreview {
     animated: bool,
     /// The content hash, which names the favorite copy of the same sticker.
     hash: Option<String>,
+    /// Source `(chat, message)` when this preview belongs to a sound sticker.
+    sound: Option<(ChatId, String)>,
 }
 
 impl StickerPreview {
@@ -354,7 +356,19 @@ impl StickerPreview {
                 .as_deref()
                 .map(crate::backend::sticker_store::content_hash),
             path,
+            sound: None,
         }
+    }
+
+    pub fn with_sound(mut self, chat: ChatId, message: String) -> Self {
+        self.sound = Some((chat, message));
+        self
+    }
+
+    pub fn sound(&self) -> Option<(&str, &str)> {
+        self.sound
+            .as_ref()
+            .map(|(chat, message)| (chat.as_str(), message.as_str()))
     }
 
     pub fn path(&self) -> &Path {
